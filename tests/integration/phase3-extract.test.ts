@@ -1,0 +1,83 @@
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Pool } from 'pg';
+import { migratedPool, resetDomainData } from './helpers.js';
+import { EncryptedFilesystemStorage } from '../../src/adapters/storage.encrypted.js';
+import { MockDocumentAi, syntheticOcrPdf } from '../../src/adapters/document-ai.js';
+import { MockVertexAi } from '../../src/adapters/vertex-ai.js';
+import { runExtraction } from '../../src/jobs/extract.js';
+import { MockDrive, MockSheets } from '../../src/adapters/providers.mock.js';
+
+let pool: Pool;
+let storage: EncryptedFilesystemStorage;
+const key = randomBytes(32);
+const now = '2026-11-18T00:00:00.000Z';
+
+const pdf = syntheticOcrPdf([
+  { page: 1, text: 'Institution: Synthetic Board' },
+  { page: 1, text: 'GPA: 3.75' },
+  { page: 1, text: 'Grading Scale: 4.00' },
+  { page: 1, text: 'Passing Year: 2024' },
+]);
+
+async function setup(status = 'COLLECTING'): Promise<string> {
+  await resetDomainData(pool);
+  await pool.query(
+    `INSERT INTO applications (id,status,locale,last_activity_at,created_at,updated_at)
+     VALUES ('app-1',$1,'en',$2,$2,$2)`, [status, now],
+  );
+  await pool.query(
+    `INSERT INTO inbound_messages
+       (id,contact_id,application_id,kind,received_at,processing_state,expires_at)
+     VALUES ('msg-1','c1','app-1','IMAGE',$1,'STAGED',$1)`, [now],
+  ).catch(() => undefined);
+  await pool.query(
+    `INSERT INTO documents (id,application_id,source_message_id,category,state,created_at,updated_at)
+     VALUES ('doc-1','app-1',NULL,'HSC_CERT','STAGED',$1,$1)`, [now],
+  );
+  const stagingKey = 'drafts/app-1/doc-1/1/original.bin';
+  await storage.put(stagingKey, pdf, key);
+  return stagingKey;
+}
+
+beforeAll(async () => {
+  pool = await migratedPool();
+  storage = new EncryptedFilesystemStorage(await mkdtemp(join(tmpdir(), 'paperoffice-extract-')));
+});
+afterAll(async () => { await pool.end(); });
+beforeEach(async () => { await setup(); });
+
+describe('extraction job', () => {
+  it('persists evidence-backed field candidates without any permanent write', async () => {
+    const stagingKey = await setup();
+    const result = await runExtraction({
+      pool, storage, storageKey: key, ocr: new MockDocumentAi(), ai: new MockVertexAi(), now,
+    }, { applicationId: 'app-1', documentId: 'doc-1', stagingKey, documentType: 'HSC_CERT' });
+    expect(result.ok).toBe(true);
+    expect(result.fields?.['gpa']).toMatchObject({ value: 3.75, status: 'found' });
+
+    const candidates = await pool.query<{ field_key: string; source_page: number }>(
+      `SELECT fc.field_key, fc.source_page FROM field_candidates fc
+       JOIN extractions e ON e.id=fc.extraction_id WHERE e.document_id='doc-1'`,
+    );
+    expect(candidates.rows.map((r) => r.field_key)).toContain('gpa');
+    expect(candidates.rows.find((r) => r.field_key === 'gpa')?.source_page).toBe(1);
+    const doc = await pool.query<{ state: string }>("SELECT state FROM documents WHERE id='doc-1'");
+    expect(doc.rows[0]?.state).toBe('AWAITING_CONFIRMATION');
+    expect(new MockDrive().files.size).toBe(0);
+    expect(new MockSheets().rows.size).toBe(0);
+  });
+
+  it('blocks OCR entirely while the owner gate is closed', async () => {
+    const stagingKey = await setup('AWAITING_OWNER_APPROVAL');
+    const result = await runExtraction({
+      pool, storage, storageKey: key, ocr: new MockDocumentAi(), ai: new MockVertexAi(), now,
+    }, { applicationId: 'app-1', documentId: 'doc-1', stagingKey, documentType: 'HSC_CERT' });
+    expect(result).toMatchObject({ ok: false, reason: 'OWNER_GATE_BLOCKS_OCR' });
+    const rows = await pool.query<{ count: string }>('SELECT count(*)::text AS count FROM extractions');
+    expect(rows.rows[0]?.count).toBe('0');
+  });
+});

@@ -1,0 +1,45 @@
+{
+  "name": "paperoffice-whatsapp-assistant",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.0.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "worker:dev": "tsx watch src/worker.ts",
+    "scheduler:dev": "tsx watch src/scheduler.ts",
+    "start": "node dist/index.js",
+    "worker": "node dist/worker.js",
+    "scheduler": "node dist/scheduler.js",
+    "migrate": "tsx scripts/migrate.ts",
+    "seed:synthetic": "tsx scripts/seed-synthetic.ts",
+    "admin:cli": "tsx scripts/admin-cli.ts",
+    "backup": "tsx scripts/backup.ts",
+    "restore:verify": "tsx scripts/restore-verify.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "vitest run tests/unit",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
+    "test:all": "npm run typecheck && npm run lint && npm run test && npm run test:integration && npm run test:e2e"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.9",
+    "hono": "4.13.19",
+    "pg": "8.23.1",
+    "pg-boss": "12.38.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
+    "eslint": "10.15.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.73.0",
+    "vitest": "5.1.1"
+  }
+}

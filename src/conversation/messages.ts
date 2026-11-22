@@ -1,0 +1,823 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import type { NormalizedMessage } from './webhook.js';
+import type { Degree, Locale, VisaType } from '../domain/enums.js';
+import { CATEGORIES } from '../domain/enums.js';
+import { buildChecklist } from '../domain/checklist.js';
+import { normalizeCountry } from '../domain/countries.js';
+import { queryOne, withTransaction } from '../repositories/db.js';
+import {
+  findOrCreateContact, recordInboundActivity, selectedApplication, setReminderOptIn,
+} from '../repositories/contacts.js';
+import { acceptInbound } from '../repositories/inbox.js';
+import { enqueueJob } from '../repositories/ledger.js';
+import { enqueueOutboxMessage, insertApplication, insertRequirements } from '../repositories/records.js';
+import { decryptField, encryptField } from '../security/encryption.js';
+import { hmacToken } from '../security/hmac.js';
+import { maskPassport } from '../security/redaction.js';
+import {
+  PRIVACY_NOTICE_VERSION, grantSensitiveMediaConsent, privacyAcknowledged,
+  withdrawSensitiveMediaConsent,
+} from './consent.js';
+import { handleAdminMessage, parseAdminCommand } from './admin.js';
+import { maskPreview } from './confirmation.js';
+import { mergeConfirmedFields, reserveOrMatchPassportIdentity } from './fields.js';
+import {
+  REQUIRED_CONTACT_FIELDS, saveField, storeEstimatedCodiceFiscale,
+} from './contact-fields.js';
+import { buildLocalizedStatusSummary } from '../jobs/batch.js';
+import {
+  askCountryMessage, askDegreeMessage, askInsideItalyMessage, askVisaTypeMessage,
+  askContactFieldMessage, formatAdminAssignmentMessage, formatReviewPreview,
+  helpMessage, privacyNoticeMessage, requestPassportMessage, t,
+} from './i18n.js';
+
+export interface InboundContext {
+  readonly waHmacKey: Buffer;
+  readonly fieldKey: Buffer;
+  readonly passportHmacKey?: Buffer;
+  readonly keyVersion: number;
+  readonly tokenKey: Buffer;
+  readonly now: string;
+  readonly adminAllowlist?: readonly string[];
+  readonly sensitiveMediaEnabled?: boolean;
+  readonly reviewDeferSeconds?: number;
+  readonly tempRetentionDays?: number;
+}
+
+export type InboundOutcomeKind =
+  | 'PRIVACY_NOTICE' | 'STOP' | 'STATUS' | 'PRIVACY_ACK' | 'CONSENT_GRANTED'
+  | 'ONBOARDING_STEP' | 'CHECKLIST_CREATED' | 'REVIEW_CONFIRMED' | 'REVIEW_EDITED'
+  | 'REVIEW_DEFERRED' | 'CONTACT_SAVED' | 'ADMIN_DECISION' | 'REMINDERS_OPT_IN'
+  | 'CLASSIFIED' | 'MEDIA_STAGED' | 'POLICY_BLOCKED' | 'DUPLICATE' | 'IGNORED';
+
+export interface InboundOutcome {
+  readonly accepted: boolean;
+  readonly contactId: string;
+  readonly applicationId: string | null;
+  readonly kind: InboundOutcomeKind;
+}
+
+const GATED_STATUSES = ['AWAITING_OWNER_APPROVAL', 'PASSPORT_SYNCING'];
+
+interface AppRow {
+  id: string;
+  status: string;
+  onboarding_step: string | null;
+  degree: Degree | null;
+  current_country: string | null;
+  visa_type: VisaType | null;
+  locale: Locale;
+  paused: number;
+  revision: number;
+  checklist_revision: number;
+  student_id: string | null;
+  owner_id: string | null;
+}
+
+async function resolveAdminContact(
+  client: PoolClient,
+  ctx: InboundContext,
+): Promise<string | null> {
+  const existing = await queryOne<{ contact_id: string }>(
+    client,
+    `SELECT contact_id FROM admin_principals WHERE role='ADMIN' AND active=1 ORDER BY created_at LIMIT 1`,
+    [],
+  );
+  if (existing !== null) return existing.contact_id;
+  const firstAllowlisted = ctx.adminAllowlist?.[0];
+  if (!firstAllowlisted) return null;
+  const contactId = await findOrCreateContact(client, {
+    waAddress: firstAllowlisted,
+    waHmacKey: ctx.waHmacKey,
+    fieldKey: ctx.fieldKey,
+    keyVersion: ctx.keyVersion,
+    now: ctx.now,
+  });
+  await client.query(
+    `INSERT INTO admin_principals (contact_id, role, active, created_at)
+     VALUES ($1,'ADMIN',1,$2) ON CONFLICT (contact_id) DO NOTHING`,
+    [contactId, ctx.now],
+  );
+  return contactId;
+}
+
+async function nextMissingContactField(
+  client: PoolClient,
+  applicationId: string,
+): Promise<'mobile_number' | 'email' | 'present_address' | null> {
+  const rows = await client.query<{ field_key: string }>(
+    `SELECT field_key FROM student_fields
+     WHERE application_id=$1 AND field_key = ANY($2::text[]) AND state IN ('CONFIRMED','SYNC_PENDING','SYNCED')`,
+    [applicationId, [...REQUIRED_CONTACT_FIELDS]],
+  );
+  const have = new Set(rows.rows.map((r) => r.field_key));
+  for (const key of REQUIRED_CONTACT_FIELDS) {
+    if (!have.has(key)) return key;
+  }
+  return null;
+}
+
+function parseEditPairs(rest: string): Record<string, string> {
+  const edits: Record<string, string> = {};
+  const regex = /([a-zA-Z0-9_]+)\s*=\s*([^;,\n]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(rest)) !== null) {
+    const k = match[1]?.trim().toLowerCase();
+    const v = match[2]?.trim();
+    if (k && v !== undefined) edits[k] = v;
+  }
+  return edits;
+}
+
+function parseContactCommand(rawText: string): { field: 'mobile_number' | 'email' | 'present_address'; value: string } | null {
+  const trimmed = rawText.trim();
+  const mobile = /^(?:MOBILE|PHONE|মোবাইল)\s+(.+)$/i.exec(trimmed);
+  if (mobile?.[1]) return { field: 'mobile_number', value: mobile[1].trim() };
+  const email = /^(?:EMAIL|ইমেইল)\s+([^\s@]+@[^\s@]+\.[^\s@]+)$/i.exec(trimmed);
+  if (email?.[1]) return { field: 'email', value: email[1].trim().toLowerCase() };
+  const addr = /^(?:ADDRESS|PRESENT_ADDRESS|ঠিকানা)\s+(.+)$/i.exec(trimmed);
+  if (addr?.[1]) return { field: 'present_address', value: addr[1].trim() };
+  return null;
+}
+
+export async function handleInboundMessage(
+  pool: Pool,
+  ctx: InboundContext,
+  event: NormalizedMessage,
+): Promise<InboundOutcome> {
+  const rawBody = (event.buttonId ?? event.text ?? '').trim();
+
+  // Route admin approval commands before student conversation logic.
+  if (parseAdminCommand(rawBody) !== null && ctx.adminAllowlist?.includes(event.from)) {
+    const adminResult = await handleAdminMessage(pool, {
+      waHmacKey: ctx.waHmacKey,
+      fieldKey: ctx.fieldKey,
+      keyVersion: ctx.keyVersion,
+      adminAllowlist: ctx.adminAllowlist,
+      tokenKey: ctx.tokenKey,
+    }, { fromWa: event.from, text: rawBody, now: ctx.now });
+    const contactId = await withTransaction(pool, (client) => findOrCreateContact(client, {
+      waAddress: event.from, waHmacKey: ctx.waHmacKey, fieldKey: ctx.fieldKey,
+      keyVersion: ctx.keyVersion, now: ctx.now,
+    }));
+    await withTransaction(pool, (client) => acceptInbound(client, {
+      messageId: event.messageId,
+      contactId,
+      applicationId: null,
+      kind: 'admin_command',
+      summary: 'APPROVE',
+      fieldKey: ctx.fieldKey,
+      keyVersion: ctx.keyVersion,
+      now: ctx.now,
+      jobId: `job:admin:${randomUUID()}`,
+      jobKind: 'dispatch',
+    }));
+    return {
+      accepted: adminResult.accepted,
+      contactId,
+      applicationId: null,
+      kind: 'ADMIN_DECISION',
+    };
+  }
+
+  const deferred: {
+    status: { applicationId: string; contactId: string; locale: Locale; messageId: string } | null;
+  } = { status: null };
+
+  const outcome = await withTransaction(pool, async (client): Promise<InboundOutcome> => {
+    const contactId = await findOrCreateContact(client, {
+      waAddress: event.from, waHmacKey: ctx.waHmacKey, fieldKey: ctx.fieldKey,
+      keyVersion: ctx.keyVersion, now: ctx.now,
+    });
+    const existingApplication = await selectedApplication(client, contactId);
+
+    // Strictly deduplicate by provider message ID BEFORE mutating any application state.
+    const alreadySeen = await queryOne<{ id: string }>(
+      client, 'SELECT id FROM inbound_messages WHERE id=$1', [event.messageId],
+    );
+    if (alreadySeen !== null) {
+      return { accepted: false, contactId, applicationId: existingApplication, kind: 'DUPLICATE' };
+    }
+
+    const text = rawBody.toUpperCase();
+    let applicationId = existingApplication;
+    let kind: InboundOutcomeKind = 'IGNORED';
+    let outboxKind: string | null = null;
+    let payload = '';
+    let jobDocumentId: string | null = null;
+    let jobKind: 'ingest' | 'extract' | 'sync' | 'dispatch' = 'dispatch';
+
+    const app = existingApplication !== null
+      ? await queryOne<AppRow>(
+        client,
+        `SELECT id, status, onboarding_step, degree, current_country, visa_type,
+                locale, paused, revision, checklist_revision, student_id, owner_id
+         FROM applications WHERE id=$1 FOR UPDATE`,
+        [existingApplication],
+      )
+      : null;
+
+    const isGated = app !== null && GATED_STATUSES.includes(app.status);
+    const isPaused = app !== null && app.paused === 1;
+
+    // 1. STOP always works silently (even while gated or paused).
+    if (text === 'STOP') {
+      if (applicationId !== null) {
+        await setReminderOptIn(client, contactId, applicationId, false, ctx.now);
+        await withdrawSensitiveMediaConsent(client, {
+          applicationId, contactId, now: ctx.now,
+        });
+      }
+      kind = 'STOP';
+    } else if (existingApplication === null && (event.type === 'text' || event.type === 'button')) {
+      // 2. New student contact -> create application and show privacy notice.
+      applicationId = `app:${randomUUID()}`;
+      await insertApplication(client, { id: applicationId, contactId, now: ctx.now });
+      outboxKind = 'PRIVACY_NOTICE';
+      payload = privacyNoticeMessage();
+      kind = 'PRIVACY_NOTICE';
+    } else if (app !== null && (event.type === 'image' || event.type === 'document')) {
+      // 3. Inbound media attachment -> stage securely; never reply while gated.
+      const sensitiveEnabled = ctx.sensitiveMediaEnabled ?? true;
+      if (!sensitiveEnabled) {
+        kind = 'POLICY_BLOCKED';
+      } else {
+        const docId = `doc:${randomUUID()}`;
+        const partId = `part:${randomUUID()}`;
+        const seqRow = await queryOne<{ next_seq: string }>(
+          client,
+          `SELECT COALESCE(MAX(queue_sequence), 0) + 1 AS next_seq FROM documents WHERE application_id=$1`,
+          [app.id],
+        );
+        const nextSeq = Number(seqRow?.next_seq ?? 1);
+        const batchRow = await queryOne<{ batch_generation: number }>(
+          client,
+          `UPDATE applications
+           SET last_media_at=$2, batch_generation=batch_generation+1, updated_at=$2
+           WHERE id=$1 RETURNING batch_generation`,
+          [app.id, ctx.now],
+        );
+        const batchGen = batchRow?.batch_generation ?? 1;
+        const retentionDays = ctx.tempRetentionDays ?? 7;
+        const expiresAt = new Date(new Date(ctx.now).getTime() + retentionDays * 86_400_000).toISOString();
+
+        // Accept message in inbox first so documents.source_message_id FK succeeds!
+        const acceptedMedia = await acceptInbound(client, {
+          messageId: event.messageId,
+          contactId,
+          applicationId: app.id,
+          kind: event.type,
+          summary: `media:${event.mediaId ?? 'unknown'}`,
+          fieldKey: ctx.fieldKey,
+          keyVersion: ctx.keyVersion,
+          now: ctx.now,
+          jobId: `job:${randomUUID()}`,
+          jobKind: 'ingest',
+        });
+        if (!acceptedMedia) return { accepted: false, contactId, applicationId: app.id, kind: 'DUPLICATE' };
+
+        const initialCategory = app.status === 'AWAITING_PASSPORT' || app.status === 'PASSPORT_RECOVERY'
+          ? 'PASSPORT'
+          : null;
+        await client.query(
+          `INSERT INTO documents
+             (id, application_id, source_message_id, category, state, queue_sequence,
+              batch_generation, created_at, updated_at)
+           VALUES ($1,$2,$3,$4,'RECEIVED',$5,$6,$7,$7)`,
+          [docId, app.id, event.messageId, initialCategory, nextSeq, batchGen, ctx.now],
+        );
+        await client.query(
+          `INSERT INTO document_parts
+             (id, document_id, part_code, cipher_media_id, mime_type, scan_status, temporary_expires_at, created_at)
+           VALUES ($1,$2,'SINGLE',$3,$4,'PENDING',$5,$6)`,
+          [partId, docId, event.mediaId ? encryptField(event.mediaId, ctx.fieldKey, ctx.keyVersion) : null,
+            event.mimeType ?? null, expiresAt, ctx.now],
+        );
+        await client.query(
+          `UPDATE jobs SET document_id=$2 WHERE idempotency_key=$1`,
+          [`inbound:${event.messageId}`, docId],
+        );
+        await recordInboundActivity(client, contactId, app.id, ctx.now);
+        return { accepted: true, contactId, applicationId: app.id, kind: 'MEDIA_STAGED' };
+      }
+    } else if (app !== null && !isGated) {
+      // 4. Text / button commands (suppressed completely while awaiting owner approval or passport sync).
+      if (isPaused && text !== 'HELP') {
+        kind = 'IGNORED';
+      } else if (text === 'PRIVACY_ACK') {
+        await client.query(
+          `UPDATE applications SET status='AWAITING_PASSPORT', onboarding_step='DEGREE',
+             privacy_notice_version=$2, privacy_ack_at=$3,
+             revision=revision+1, updated_at=$3
+           WHERE id=$1 AND status='ONBOARDING'`,
+          [app.id, PRIVACY_NOTICE_VERSION, ctx.now],
+        );
+        outboxKind = 'ONBOARDING_DEGREE';
+        payload = askDegreeMessage();
+        kind = 'PRIVACY_ACK';
+      } else if (text === 'CONSENT_SENSITIVE') {
+        if (await privacyAcknowledged(client, app.id)) {
+          await grantSensitiveMediaConsent(client, {
+            applicationId: app.id, contactId, now: ctx.now,
+          });
+          kind = 'CONSENT_GRANTED';
+        }
+      } else if (text === 'REMINDERS ON' || text === 'REMINDER ON') {
+        await setReminderOptIn(client, contactId, app.id, true, ctx.now);
+        outboxKind = 'REMINDERS_OPT_IN';
+        payload = t(app.locale, 'Reminders enabled (every 3 days while incomplete). Reply STOP anytime to opt out.',
+          'রিমাইন্ডার চালু হয়েছে (অসম্পূর্ণ থাকলে প্রতি ৩ দিন পর)। বন্ধ করতে যেকোনো সময় STOP লিখুন।');
+        kind = 'REMINDERS_OPT_IN';
+      } else if (text === 'HELP') {
+        outboxKind = 'HELP';
+        payload = helpMessage(app.locale);
+        kind = 'STATUS';
+      } else if (text === 'STATUS' || text === 'MISSING') {
+        deferred.status = { applicationId: app.id, contactId, locale: app.locale, messageId: event.messageId };
+        kind = 'STATUS';
+      } else if (text === 'CONTINUE') {
+        // Reactivate any deferred document back to AWAITING_CONFIRMATION.
+        await client.query(
+          `UPDATE documents SET state='AWAITING_CONFIRMATION', deferred_at=NULL, updated_at=$2
+           WHERE application_id=$1 AND state='DEFERRED'`,
+          [app.id, ctx.now],
+        );
+        deferred.status = { applicationId: app.id, contactId, locale: app.locale, messageId: event.messageId };
+        kind = 'STATUS';
+      } else if (text === 'LATER') {
+        const open = await queryOne<{ id: string; document_id: string | null }>(
+          client,
+          `SELECT id, document_id FROM confirmations WHERE contact_id=$1 AND status='OPEN' FOR UPDATE`,
+          [contactId],
+        );
+        if (open !== null) {
+          await client.query(
+            `UPDATE confirmations SET status='DEFERRED', resolved_at=$2 WHERE id=$1`,
+            [open.id, ctx.now],
+          );
+          if (open.document_id !== null) {
+            await client.query(
+              `UPDATE documents SET state='DEFERRED', deferred_at=$2, updated_at=$2 WHERE id=$1`,
+              [open.document_id, ctx.now],
+            );
+          }
+          outboxKind = 'REVIEW_DEFERRED';
+          payload = t(app.locale, 'Saved for later. Reply CONTINUE when ready.',
+            'পরের জন্য রাখা হলো। প্রস্তুত হলে CONTINUE লিখুন।');
+          kind = 'REVIEW_DEFERRED';
+        }
+      } else if (text.startsWith('CONFIRM ')) {
+        const suppliedCode = rawBody.slice('CONFIRM '.length).trim().toLowerCase();
+        const open = await queryOne<{
+          id: string; document_id: string | null; extraction_id: string | null;
+          document_revision: number | null; token_hmac: string;
+          cipher_approved_snapshot: string | null; expires_at: Date;
+        }>(
+          client,
+          `SELECT id, document_id, extraction_id, document_revision, token_hmac,
+                  cipher_approved_snapshot, expires_at
+           FROM confirmations WHERE contact_id=$1 AND application_id=$2 AND status='OPEN' FOR UPDATE`,
+          [contactId, app.id],
+        );
+        const matchesCode = open !== null
+          && (open.token_hmac.toLowerCase() === suppliedCode
+              || open.token_hmac.slice(0, 8).toLowerCase() === suppliedCode);
+        if (open !== null && matchesCode && open.expires_at > new Date(ctx.now)) {
+          const snapshot = open.cipher_approved_snapshot
+            ? JSON.parse(decryptField(open.cipher_approved_snapshot, ctx.fieldKey)) as Record<string, unknown>
+            : {};
+          await client.query(
+            `UPDATE confirmations SET status='CONFIRMED', resolved_at=$2 WHERE id=$1`,
+            [open.id, ctx.now],
+          );
+          await mergeConfirmedFields(client, {
+            applicationId: app.id,
+            documentId: open.document_id,
+            confirmationId: open.id,
+            values: snapshot,
+            fieldKey: ctx.fieldKey,
+            keyVersion: ctx.keyVersion,
+            now: ctx.now,
+          });
+
+          const docRow = open.document_id
+            ? await queryOne<{ category: string | null }>(
+              client, 'SELECT category FROM documents WHERE id=$1', [open.document_id],
+            )
+            : null;
+          const docCategory = docRow?.category ?? 'UNKNOWN';
+
+          if (docCategory === 'PASSPORT' && (app.status === 'AWAITING_PASSPORT' || app.status === 'PASSPORT_PENDING')) {
+            const rawNat = typeof snapshot['nationality'] === 'string' ? snapshot['nationality'].trim().toUpperCase() : '';
+            const nationality: string | null = rawNat.length === 3 ? rawNat : normalizeCountry(rawNat).code;
+            const passportNumber = typeof snapshot['passport_number'] === 'string' ? snapshot['passport_number'].trim() : '';
+            const fullName = typeof snapshot['full_name'] === 'string' && snapshot['full_name'].trim().length > 0
+              ? snapshot['full_name'].trim()
+              : `${String(snapshot['given_names'] ?? '')} ${String(snapshot['surname'] ?? '')}`.trim();
+            const issuingCountry = typeof snapshot['issuing_country'] === 'string' && snapshot['issuing_country'].trim().length > 0
+              ? snapshot['issuing_country'].trim().toUpperCase()
+              : (nationality ?? 'UNK');
+
+            if (nationality === null || passportNumber.length < 4 || fullName.length === 0) {
+              await client.query(
+                `UPDATE applications SET status='PASSPORT_PENDING', revision=revision+1, updated_at=$2 WHERE id=$1`,
+                [app.id, ctx.now],
+              );
+              outboxKind = 'PASSPORT_NEEDS_CLARIFICATION';
+              payload = 'Passport nationality, full name, or passport number could not be resolved. Please reply EDIT or contact staff.';
+            } else {
+              const reserved = await reserveOrMatchPassportIdentity(client, {
+                applicationId: app.id,
+                passportNumber,
+                issuingCountry,
+                fullName,
+                passportHmacKey: ctx.passportHmacKey ?? ctx.waHmacKey,
+                fieldKey: ctx.fieldKey,
+                keyVersion: ctx.keyVersion,
+                now: ctx.now,
+              });
+              if (reserved.status === 'DUPLICATE_STAFF_REVIEW') {
+                // Silent pause for staff linking; never disclose existing record.
+                kind = 'REVIEW_CONFIRMED';
+              } else {
+                const nextLocale: Locale = nationality === 'BGD' ? 'bn' : 'en';
+                const passportRev = open.document_revision ?? 1;
+                const requestId = `ownerreq:${app.id}:${passportRev}`;
+                const requestToken = hmacToken(ctx.tokenKey, `${requestId}:${passportRev}`);
+                const expiresAt = new Date(new Date(ctx.now).getTime() + 7 * 86_400_000).toISOString();
+
+                await client.query(
+                  `UPDATE applications
+                   SET student_id=$2, status='AWAITING_OWNER_APPROVAL',
+                       confirmed_nationality=$3, locale=$4, revision=revision+1, updated_at=$5
+                   WHERE id=$1`,
+                  [app.id, reserved.studentId, nationality, nextLocale, ctx.now],
+                );
+                await client.query(
+                  `UPDATE documents SET state='CONFIRMED', confirmed_at=$2, updated_at=$2 WHERE id=$1`,
+                  [open.document_id, ctx.now],
+                );
+                await client.query(
+                  `UPDATE outbox SET state='CANCELLED', updated_at=$2
+                   WHERE application_id=$1 AND recipient_role='STUDENT' AND state IN ('QUEUED','RETRY')`,
+                  [app.id, ctx.now],
+                );
+                await client.query(
+                  `INSERT INTO owner_assignment_requests
+                     (id, application_id, passport_document_id, passport_revision, token_hmac, state, created_at, expires_at)
+                   VALUES ($1,$2,$3,$4,$5,'PENDING',$6,$7)
+                   ON CONFLICT (application_id, passport_document_id, passport_revision) DO NOTHING`,
+                  [requestId, app.id, open.document_id, passportRev, requestToken, ctx.now, expiresAt],
+                );
+                const adminContactId = await resolveAdminContact(client, ctx);
+                if (adminContactId !== null) {
+                  const adminText = formatAdminAssignmentMessage({
+                    requestId,
+                    token: requestToken,
+                    fullName,
+                    nationality,
+                    degree: app.degree ?? 'UNKNOWN',
+                    country: app.current_country ?? 'UNKNOWN',
+                    visaType: app.visa_type ?? 'UNKNOWN',
+                    passportMasked: maskPassport(passportNumber),
+                  });
+                  await enqueueOutboxMessage(client, {
+                    id: `outbox:admin:${requestId}`,
+                    idempotencyKey: `admin:${requestId}`,
+                    contactId: adminContactId,
+                    applicationId: app.id,
+                    messageKind: 'OWNER_ASSIGNMENT',
+                    recipientRole: 'ADMIN',
+                    payload: adminText,
+                    fieldKey: ctx.fieldKey,
+                    keyVersion: ctx.keyVersion,
+                    now: ctx.now,
+                  });
+                }
+              }
+            }
+          } else if (docCategory === 'PASSPORT' && app.status === 'PASSPORT_RECOVERY' && app.owner_id !== null) {
+            await client.query(
+              `UPDATE applications SET status='PASSPORT_SYNCING', revision=revision+1, updated_at=$2 WHERE id=$1`,
+              [app.id, ctx.now],
+            );
+            await client.query(
+              `UPDATE documents SET state='CONFIRMED', confirmed_at=$2, updated_at=$2 WHERE id=$1`,
+              [open.document_id, ctx.now],
+            );
+            const syncJobId = `sync:${open.id}`;
+            await client.query(
+              `INSERT INTO sync_jobs
+                 (id, application_id, document_id, confirmation_id, target_revision, state, checkpoint, created_at, updated_at)
+               VALUES ($1,$2,$3,$4,$5,'QUEUED','CONFIRMED',$6,$6) ON CONFLICT (confirmation_id) DO NOTHING`,
+              [syncJobId, app.id, open.document_id, open.id, open.document_revision ?? 1, ctx.now],
+            );
+            jobKind = 'sync';
+            jobDocumentId = open.document_id;
+          } else if (open.document_id !== null && (app.status === 'COLLECTING' || app.status === 'COMPLETE')) {
+            await client.query(
+              `UPDATE documents SET state='CONFIRMED', confirmed_at=$2, updated_at=$2 WHERE id=$1`,
+              [open.document_id, ctx.now],
+            );
+            const syncJobId = `sync:${open.id}`;
+            await client.query(
+              `INSERT INTO sync_jobs
+                 (id, application_id, document_id, confirmation_id, target_revision, state, checkpoint, created_at, updated_at)
+               VALUES ($1,$2,$3,$4,$5,'QUEUED','CONFIRMED',$6,$6) ON CONFLICT (confirmation_id) DO NOTHING`,
+              [syncJobId, app.id, open.document_id, open.id, open.document_revision ?? 1, ctx.now],
+            );
+            jobKind = 'sync';
+            jobDocumentId = open.document_id;
+          }
+          kind = 'REVIEW_CONFIRMED';
+        }
+      } else if (text.startsWith('EDIT ')) {
+        const rest = rawBody.slice('EDIT '.length).trim();
+        const firstSpace = rest.indexOf(' ');
+        const suppliedCode = (firstSpace === -1 ? rest : rest.slice(0, firstSpace)).trim().toLowerCase();
+        const edits = firstSpace === -1 ? {} : parseEditPairs(rest.slice(firstSpace + 1));
+        const open = await queryOne<{
+          id: string; document_id: string | null; extraction_id: string | null;
+          document_revision: number | null; token_hmac: string;
+          cipher_approved_snapshot: string | null; expires_at: Date;
+        }>(
+          client,
+          `SELECT id, document_id, extraction_id, document_revision, token_hmac,
+                  cipher_approved_snapshot, expires_at
+           FROM confirmations WHERE contact_id=$1 AND application_id=$2 AND status='OPEN' FOR UPDATE`,
+          [contactId, app.id],
+        );
+        const matchesCode = open !== null
+          && (open.token_hmac.toLowerCase() === suppliedCode
+              || open.token_hmac.slice(0, 8).toLowerCase() === suppliedCode);
+        if (open !== null && matchesCode && open.expires_at > new Date(ctx.now) && Object.keys(edits).length > 0) {
+          const prev = open.cipher_approved_snapshot
+            ? JSON.parse(decryptField(open.cipher_approved_snapshot, ctx.fieldKey)) as Record<string, unknown>
+            : {};
+          const merged = { ...prev, ...edits };
+          const nextRev = (open.document_revision ?? 1) + 1;
+          await client.query(
+            `UPDATE confirmations SET status='CANCELLED', resolved_at=$2 WHERE id=$1`,
+            [open.id, ctx.now],
+          );
+          const newId = `review:${randomUUID()}`;
+          const newToken = hmacToken(ctx.tokenKey, `${newId}:${nextRev}`);
+          const ttl = ctx.reviewDeferSeconds ?? 600;
+          await client.query(
+            `INSERT INTO confirmations
+               (id, application_id, document_id, extraction_id, document_revision, contact_id,
+                token_hmac, status, cipher_approved_snapshot, expires_at, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'OPEN',$8,$9,$10)`,
+            [newId, app.id, open.document_id, open.extraction_id, nextRev, contactId,
+              newToken, encryptField(JSON.stringify(merged), ctx.fieldKey, ctx.keyVersion),
+              new Date(new Date(ctx.now).getTime() + ttl * 1000).toISOString(), ctx.now],
+          );
+          const docRow = open.document_id
+            ? await queryOne<{ category: string | null }>(client, 'SELECT category FROM documents WHERE id=$1', [open.document_id])
+            : null;
+          outboxKind = 'REVIEW_PREVIEW';
+          payload = formatReviewPreview(
+            app.status === 'COLLECTING' || app.status === 'COMPLETE' ? app.locale : 'en',
+            docRow?.category ?? 'DOCUMENT',
+            newToken.slice(0, 8).toUpperCase(),
+            maskPreview(merged),
+          );
+          kind = 'REVIEW_EDITED';
+        }
+      } else if (text.startsWith('TYPE ')) {
+        const parts = rawBody.slice('TYPE '.length).trim().toUpperCase().split(/\s+/);
+        const category = parts[0] ?? '';
+        const partCode = parts[1];
+        if ((CATEGORIES as readonly string[]).includes(category)) {
+          const unclassified = await queryOne<{ id: string }>(
+            client,
+            `SELECT id FROM documents WHERE application_id=$1 AND state='NEEDS_CLASSIFICATION'
+             ORDER BY queue_sequence NULLS LAST, created_at LIMIT 1 FOR UPDATE`,
+            [app.id],
+          );
+          if (unclassified !== null) {
+            await client.query(
+              `UPDATE documents SET category=$2, state='STAGED', updated_at=$3 WHERE id=$1`,
+              [unclassified.id, category, ctx.now],
+            );
+            if (partCode && ['FRONT', 'BACK', 'FATHER', 'MOTHER', 'SINGLE'].includes(partCode)) {
+              await client.query(
+                `UPDATE document_parts SET part_code=$2 WHERE document_id=$1 AND part_code='SINGLE'`,
+                [unclassified.id, partCode],
+              );
+            }
+            jobKind = 'extract';
+            jobDocumentId = unclassified.id;
+            kind = 'CLASSIFIED';
+          }
+        }
+      } else if (app.onboarding_step === 'DEGREE' && (text === 'BACHELOR' || text === 'MASTER')) {
+        await client.query(
+          `UPDATE applications SET degree=$2, onboarding_step='INSIDE_ITALY',
+             revision=revision+1, updated_at=$3 WHERE id=$1`,
+          [app.id, text, ctx.now],
+        );
+        outboxKind = 'ONBOARDING_LOCATION';
+        payload = askInsideItalyMessage();
+        kind = 'ONBOARDING_STEP';
+      } else if (app.onboarding_step === 'INSIDE_ITALY' && (text === 'YES' || text === 'NO')) {
+        if (text === 'YES') {
+          await client.query(
+            `UPDATE applications SET current_country='ITA', onboarding_step='VISA_TYPE',
+               revision=revision+1, updated_at=$2 WHERE id=$1`,
+            [app.id, ctx.now],
+          );
+          outboxKind = 'ONBOARDING_VISA';
+          payload = askVisaTypeMessage(true);
+        } else {
+          await client.query(
+            `UPDATE applications SET onboarding_step='COUNTRY', revision=revision+1, updated_at=$2 WHERE id=$1`,
+            [app.id, ctx.now],
+          );
+          outboxKind = 'ONBOARDING_COUNTRY';
+          payload = askCountryMessage();
+        }
+        kind = 'ONBOARDING_STEP';
+      } else if (app.onboarding_step === 'COUNTRY') {
+        const iso = normalizeCountry(rawBody).code;
+        if (iso !== null && app.degree !== null) {
+          const nextRev = app.checklist_revision + 1;
+          const built = buildChecklist({ degree: app.degree, visaType: 'OUTSIDE_ITALY' }, nextRev);
+          if (built.status === 'READY') {
+            await insertRequirements(client, app.id, built.rules);
+            await client.query(
+              `UPDATE applications SET current_country=$2, visa_type='OUTSIDE_ITALY',
+                 checklist_revision=$3, onboarding_step='READY', status='AWAITING_PASSPORT',
+                 revision=revision+1, updated_at=$4 WHERE id=$1`,
+              [app.id, iso, nextRev, ctx.now],
+            );
+            const mand = built.rules.filter((r) => r.mandatory).length;
+            const opt = built.rules.filter((r) => !r.mandatory).length;
+            outboxKind = 'REQUEST_PASSPORT';
+            payload = requestPassportMessage(mand, opt);
+            kind = 'CHECKLIST_CREATED';
+          }
+        }
+      } else if (app.onboarding_step === 'VISA_TYPE' && app.degree !== null) {
+        const visaMap: Readonly<Record<string, VisaType>> = {
+          FAMILY: 'ITALY_FAMILY',
+          ITALY_FAMILY: 'ITALY_FAMILY',
+          ASYLUM: 'ITALY_ASYLUM',
+          ITALY_ASYLUM: 'ITALY_ASYLUM',
+          OTHER: 'UNSPECIFIED',
+          UNSPECIFIED: 'UNSPECIFIED',
+        };
+        const chosen = visaMap[text];
+        if (chosen === 'UNSPECIFIED') {
+          await client.query(
+            `UPDATE applications SET visa_type='UNSPECIFIED', paused=1, paused_reason='UNSPECIFIED_VISA',
+               revision=revision+1, updated_at=$2 WHERE id=$1`,
+            [app.id, ctx.now],
+          );
+          outboxKind = 'STAFF_ROUTED';
+          payload = 'Your visa category requires staff review. A team member will assist you shortly.';
+          kind = 'ONBOARDING_STEP';
+        } else if (chosen !== undefined) {
+          const nextRev = app.checklist_revision + 1;
+          const built = buildChecklist({ degree: app.degree, visaType: chosen }, nextRev);
+          if (built.status === 'READY') {
+            await insertRequirements(client, app.id, built.rules);
+            await client.query(
+              `UPDATE applications SET visa_type=$2, checklist_revision=$3, onboarding_step='READY',
+                 status='AWAITING_PASSPORT', revision=revision+1, updated_at=$4 WHERE id=$1`,
+              [app.id, chosen, nextRev, ctx.now],
+            );
+            const mand = built.rules.filter((r) => r.mandatory).length;
+            const opt = built.rules.filter((r) => !r.mandatory).length;
+            outboxKind = 'REQUEST_PASSPORT';
+            payload = requestPassportMessage(mand, opt);
+            kind = 'CHECKLIST_CREATED';
+          }
+        }
+      } else if (app.status === 'COLLECTING' || app.status === 'COMPLETE') {
+        const parsedContact = parseContactCommand(rawBody);
+        if (parsedContact !== null) {
+          await saveField(client, {
+            applicationId: app.id,
+            fieldKey: parsedContact.field,
+            value: parsedContact.value,
+            fieldKeyBytes: ctx.fieldKey,
+            now: ctx.now,
+          });
+          // Create field-only confirmation + sync job to update the same Sheets row.
+          const confId = `review:contact:${randomUUID()}`;
+          await client.query(
+            `INSERT INTO confirmations
+               (id, application_id, document_id, document_revision, contact_id,
+                token_hmac, status, cipher_approved_snapshot, expires_at, created_at, resolved_at)
+             VALUES ($1,$2,NULL,1,$3,$4,'CONFIRMED',$5,$6,$6,$6)`,
+            [confId, app.id, contactId, hmacToken(ctx.tokenKey, `${confId}:1`),
+              encryptField(JSON.stringify({ [parsedContact.field]: parsedContact.value }), ctx.fieldKey, ctx.keyVersion),
+              ctx.now],
+          );
+          const syncJobId = `sync:${confId}`;
+          await client.query(
+            `INSERT INTO sync_jobs
+               (id, application_id, document_id, confirmation_id, target_revision, state, checkpoint, created_at, updated_at)
+             VALUES ($1,$2,NULL,$3,1,'QUEUED','UPLOAD_VERIFIED',$4,$4)`,
+            [syncJobId, app.id, confId, ctx.now],
+          );
+          await enqueueJob(client, {
+            id: `job:${syncJobId}`,
+            idempotencyKey: `sync:${syncJobId}`,
+            applicationId: app.id,
+            kind: 'sync',
+          });
+
+          const nextMissing = await nextMissingContactField(client, app.id);
+          if (nextMissing !== null) {
+            outboxKind = 'CONTACT_QUESTION';
+            payload = askContactFieldMessage(app.locale, nextMissing);
+          } else {
+            // Compute non-blocking estimated Codice Fiscale when valid inputs exist.
+            const sf = await client.query<{ field_key: string; cipher_confirmed_value: string }>(
+              `SELECT field_key, cipher_confirmed_value FROM student_fields
+               WHERE application_id=$1 AND field_key IN ('given_names','surname','date_of_birth','sex','birth_place_code')`,
+              [app.id],
+            );
+            const map = new Map(sf.rows.map((r) => [r.field_key, decryptField(r.cipher_confirmed_value, ctx.fieldKey)]));
+            const sexVal = map.get('sex');
+            await storeEstimatedCodiceFiscale(client, {
+              applicationId: app.id,
+              fieldKeyBytes: ctx.fieldKey,
+              now: ctx.now,
+              givenName: map.get('given_names') ?? '',
+              surname: map.get('surname') ?? '',
+              dateOfBirth: map.get('date_of_birth') ?? '',
+              sex: sexVal === 'F' ? 'F' : 'M',
+              birthplaceCode: map.get('birth_place_code') ?? '',
+            });
+            outboxKind = 'CONTACT_COMPLETE';
+            payload = t(app.locale,
+              'Contact details saved! You can now send your remaining documents in any order.',
+              'যোগাযোগের তথ্য সংরক্ষিত হয়েছে! এখন আপনি বাকি নথিগুলো যেকোনো ক্রমে পাঠাতে পারেন।');
+          }
+          kind = 'CONTACT_SAVED';
+        }
+      }
+    }
+
+    const accepted = await acceptInbound(client, {
+      messageId: event.messageId,
+      contactId,
+      applicationId,
+      kind: event.type,
+      summary: text === '' ? `media:${event.mediaId ?? 'unknown'}` : text.slice(0, 64),
+      fieldKey: ctx.fieldKey,
+      keyVersion: ctx.keyVersion,
+      now: ctx.now,
+      jobId: `job:${randomUUID()}`,
+      jobKind,
+    });
+    if (!accepted) return { accepted: false, contactId, applicationId, kind: 'DUPLICATE' };
+
+    if (jobDocumentId !== null) {
+      await client.query(
+        `UPDATE jobs SET document_id=$2 WHERE idempotency_key=$1`,
+        [`inbound:${event.messageId}`, jobDocumentId],
+      );
+    }
+
+    if (applicationId !== null) await recordInboundActivity(client, contactId, applicationId, ctx.now);
+    if (outboxKind !== null && applicationId !== null) {
+      await enqueueOutboxMessage(client, {
+        id: `outbox:${event.messageId}`,
+        idempotencyKey: `reply:${event.messageId}`,
+        contactId,
+        applicationId,
+        messageKind: outboxKind,
+        payload,
+        fieldKey: ctx.fieldKey,
+        keyVersion: ctx.keyVersion,
+        now: ctx.now,
+      });
+    }
+    return { accepted: true, contactId, applicationId, kind };
+  });
+
+  if (outcome.accepted && deferred.status !== null) {
+    const req = deferred.status;
+    const summaryText = await buildLocalizedStatusSummary(pool, req.applicationId, req.locale);
+    await withTransaction(pool, async (client) => {
+      await enqueueOutboxMessage(client, {
+        id: `outbox:${req.messageId}`,
+        idempotencyKey: `reply:${req.messageId}`,
+        contactId: req.contactId,
+        applicationId: req.applicationId,
+        messageKind: 'STATUS',
+        payload: summaryText,
+        fieldKey: ctx.fieldKey,
+        keyVersion: ctx.keyVersion,
+        now: ctx.now,
+      });
+    });
+  }
+
+  return outcome;
+}

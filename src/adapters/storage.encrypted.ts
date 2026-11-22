@@ -1,0 +1,107 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+import type { StoredObject, StagingStorage } from './storage.js';
+
+const NONCE_BYTES = 12;
+const TAG_BYTES = 16;
+
+function safePath(root: string, key: string): string {
+  if (key.length === 0 || isAbsolute(key) || key.includes('\\') || key.split('/').includes('..')) {
+    throw new Error('STAGING_KEY_INVALID');
+  }
+  const base = resolve(root);
+  const target = resolve(base, key);
+  if (target === base || !target.startsWith(base + sep)) throw new Error('STAGING_KEY_INVALID');
+  return target;
+}
+
+function assertKey(keyBytes: Buffer): void {
+  if (keyBytes.length !== 32) throw new Error('STAGING_KEY_LENGTH_INVALID');
+}
+
+export class EncryptedFilesystemStorage implements StagingStorage {
+  constructor(private readonly root: string) {}
+
+  async put(key: string, plaintext: Buffer, keyBytes: Buffer): Promise<StoredObject> {
+    assertKey(keyBytes);
+    const target = safePath(this.root, key);
+    const partial = `${target}.partial`;
+    await mkdir(resolve(target, '..'), { recursive: true, mode: 0o700 });
+
+    const nonce = randomBytes(NONCE_BYTES);
+    const cipher = createCipheriv('aes-256-gcm', keyBytes, nonce);
+    const ciphertext = Buffer.concat([
+      nonce,
+      cipher.update(plaintext),
+      cipher.final(),
+      cipher.getAuthTag(),
+    ]);
+    const sha256 = createHash('sha256').update(plaintext).digest('hex');
+
+    const handle = await open(partial, 'w', 0o600);
+    try {
+      await handle.writeFile(ciphertext);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(partial, target);
+    return { byteSize: plaintext.length, sha256 };
+  }
+
+  async read(key: string, keyBytes: Buffer): Promise<Buffer> {
+    assertKey(keyBytes);
+    const bytes = await readFile(safePath(this.root, key));
+    if (bytes.length < NONCE_BYTES + TAG_BYTES) throw new Error('STAGING_OBJECT_CORRUPT');
+    const nonce = bytes.subarray(0, NONCE_BYTES);
+    const tag = bytes.subarray(bytes.length - TAG_BYTES);
+    const body = bytes.subarray(NONCE_BYTES, bytes.length - TAG_BYTES);
+    const decipher = createDecipheriv('aes-256-gcm', keyBytes, nonce);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(body), decipher.final()]);
+  }
+
+  async delete(key: string): Promise<void> {
+    await unlink(safePath(this.root, key));
+  }
+
+  async exists(key: string): Promise<boolean> {
+    try {
+      await stat(safePath(this.root, key));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async listWithAge(): Promise<readonly { readonly key: string; readonly modifiedAtMs: number }[]> {
+    const base = resolve(this.root);
+    const result: Array<{ key: string; modifiedAtMs: number }> = [];
+    for (const key of await this.listKeys()) {
+      try {
+        const info = await stat(resolve(base, key));
+        result.push({ key, modifiedAtMs: info.mtimeMs });
+      } catch {
+        result.push({ key, modifiedAtMs: Number.NEGATIVE_INFINITY });
+      }
+    }
+    return result;
+  }
+
+  async listKeys(): Promise<string[]> {
+    const base = resolve(this.root);
+    const keys: string[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
+      if (entries === null) return;
+      for (const entry of entries) {
+        const full = resolve(dir, entry.name);
+        if (entry.isDirectory()) await walk(full);
+        else if (entry.isFile()) keys.push(relative(base, full).split(sep).join('/'));
+      }
+    };
+    await walk(base);
+    return keys.sort();
+  }
+}

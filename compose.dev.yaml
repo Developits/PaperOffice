@@ -1,0 +1,29 @@
+# Local development only. Never use this override in staging or production.
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  api:
+    build:
+      target: dev
+    command: ["npm", "run", "dev"]
+    volumes:
+      - .:/app
+      - /app/node_modules
+
+  worker:
+    build:
+      target: dev
+    command: ["npm", "run", "worker:dev"]
+    volumes:
+      - .:/app
+      - /app/node_modules
+
+  scheduler:
+    build:
+      target: dev
+    command: ["npm", "run", "scheduler:dev"]
+    volumes:
+      - .:/app
+      - /app/node_modules

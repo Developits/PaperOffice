@@ -1,0 +1,21 @@
+{
+	email {$CADDY_EMAIL:admin@example.invalid}
+}
+
+{$CADDY_DOMAIN:localhost} {
+	handle /healthz {
+		reverse_proxy api:3000
+	}
+
+	handle /webhooks/gupshup {
+		reverse_proxy api:3000
+	}
+
+	handle /webhooks/whatsapp {
+		reverse_proxy api:3000
+	}
+
+	handle {
+		respond "Not found" 404
+	}
+}

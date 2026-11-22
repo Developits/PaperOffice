@@ -1,0 +1,181 @@
+import type { Locale } from '../domain/enums.js';
+import type { Progress } from './progress.js';
+
+export function t(locale: Locale, en: string, bn: string): string {
+  return locale === 'bn' ? bn : en;
+}
+
+export function privacyNoticeMessage(): string {
+  return [
+    'Welcome to the Student Admissions Document Assistant.',
+    'We collect and process your admissions documents and contact details to prepare your university application.',
+    'Reply PRIVACY_ACK to acknowledge and begin. You can reply STOP at any time to opt out of reminders.',
+  ].join('\n');
+}
+
+export function askDegreeMessage(): string {
+  return 'Which degree are you applying for? Reply BACHELOR or MASTER.';
+}
+
+export function askInsideItalyMessage(): string {
+  return 'Are you currently living inside Italy? Reply YES or NO.';
+}
+
+export function askCountryMessage(): string {
+  return 'Which country are you currently living in? (e.g., BGD, DEU, GBR, Bangladesh)';
+}
+
+export function askVisaTypeMessage(insideItaly: boolean): string {
+  if (insideItaly) {
+    return 'What is your current residence/visa category in Italy? Reply FAMILY or ASYLUM (or OTHER for staff review).';
+  }
+  return 'Confirmed outside Italy. Generating your document checklist now.';
+}
+
+export function requestPassportMessage(mandatoryTotal: number, optionalTotal: number): string {
+  return [
+    `Your checklist is ready: ${mandatoryTotal} mandatory documents and ${optionalTotal} optional documents.`,
+    'Please send your PASSPORT bio page first (clear photo or PDF).',
+    'Other documents sent now will be saved securely for after passport confirmation.',
+  ].join('\n');
+}
+
+export function formatReviewPreview(
+  locale: Locale,
+  documentType: string,
+  code: string,
+  preview: Readonly<Record<string, unknown>>,
+  warnings: readonly string[] = [],
+): string {
+  const lines = Object.entries(preview)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `- ${key}: ${value === null || value === '' ? '(missing)' : String(value)}`);
+  const warnBlock = warnings.length > 0 ? `\nWarnings: ${warnings.join(', ')}` : '';
+  if (locale === 'bn') {
+    return [
+      `নথি যাচাই (${documentType}):`,
+      ...lines,
+      warnBlock,
+      `সঠিক হলে লিখুন: CONFIRM ${code}`,
+      `সংশোধন করতে লিখুন: EDIT ${code} field=value`,
+      `পরে করতে লিখুন: LATER`,
+    ].filter(Boolean).join('\n');
+  }
+  return [
+    `Review extracted data (${documentType}):`,
+    ...lines,
+    warnBlock,
+    `To confirm, reply: CONFIRM ${code}`,
+    `To edit, reply: EDIT ${code} field=value`,
+    `To review later, reply: LATER`,
+  ].filter(Boolean).join('\n');
+}
+
+export function askContactFieldMessage(locale: Locale, field: 'mobile_number' | 'email' | 'present_address'): string {
+  if (field === 'mobile_number') {
+    return t(
+      locale,
+      'Your passport has been approved and saved. Please reply with your preferred mobile number (e.g., MOBILE +8801700000000).',
+      'আপনার পাসপোর্ট অনুমোদিত ও সংরক্ষিত হয়েছে। অনুগ্রহ করে আপনার মোবাইল নম্বর দিন (যেমন: MOBILE +8801700000000)।',
+    );
+  }
+  if (field === 'email') {
+    return t(
+      locale,
+      'Thank you. Please reply with your personal email address (e.g., EMAIL student@example.com).',
+      'ধন্যবাদ। অনুগ্রহ করে আপনার ইমেইল ঠিকানা দিন (যেমন: EMAIL student@example.com)।',
+    );
+  }
+  return t(
+    locale,
+    'Thank you. Please reply with your current present address (e.g., ADDRESS House 10, Dhaka).',
+    'ধন্যবাদ। অনুগ্রহ করে আপনার বর্তমান ঠিকানা দিন (যেমন: ADDRESS হাউস ১০, ঢাকা)।',
+  );
+}
+
+export function formatProgressSummary(
+  locale: Locale,
+  progress: Progress,
+  details: {
+    readonly missingMandatory: readonly string[];
+    readonly partialCategories: readonly string[];
+    readonly missingOptional: readonly string[];
+    readonly deferredCount: number;
+    readonly missingContacts: readonly string[];
+  },
+): string {
+  const header = t(
+    locale,
+    `Progress: ${progress.mandatorySaved}/${progress.mandatoryTotal} mandatory saved, ${progress.optionalSaved}/${progress.optionalTotal} optional saved.`,
+    `অগ্রগতি: ${progress.mandatorySaved}/${progress.mandatoryTotal} বাধ্যতামূলক সংরক্ষিত, ${progress.optionalSaved}/${progress.optionalTotal} ঐচ্ছিক সংরক্ষিত।`,
+  );
+  const parts: string[] = [header];
+  if (details.missingContacts.length > 0) {
+    parts.push(t(
+      locale,
+      `Missing contact details: ${details.missingContacts.join(', ')}`,
+      `বাকি যোগাযোগের তথ্য: ${details.missingContacts.join(', ')}`,
+    ));
+  }
+  if (details.missingMandatory.length > 0) {
+    parts.push(t(
+      locale,
+      `Missing mandatory: ${details.missingMandatory.join(', ')}`,
+      `বাকি বাধ্যতামূলক নথি: ${details.missingMandatory.join(', ')}`,
+    ));
+  }
+  if (details.partialCategories.length > 0) {
+    parts.push(t(
+      locale,
+      `Partially uploaded (missing parts): ${details.partialCategories.join(', ')}`,
+      `আংশিক জমা (বাকি অংশ প্রয়োজন): ${details.partialCategories.join(', ')}`,
+    ));
+  }
+  if (progress.pending > 0 || details.deferredCount > 0) {
+    parts.push(t(
+      locale,
+      `Pending review/sync: ${progress.pending} | Deferred: ${details.deferredCount}`,
+      `যাচাই/সিঙ্ক অপেক্ষমাণ: ${progress.pending} | স্থগিত: ${details.deferredCount}`,
+    ));
+  }
+  if (details.missingOptional.length > 0) {
+    parts.push(t(
+      locale,
+      `Optional remaining: ${details.missingOptional.join(', ')}`,
+      `ঐচ্ছিক নথি বাকি: ${details.missingOptional.join(', ')}`,
+    ));
+  }
+  return parts.join('\n');
+}
+
+export function completionMessage(locale: Locale): string {
+  return t(
+    locale,
+    'All mandatory documents and contact details are verified and saved! Your application checklist is COMPLETE. You may still send optional documents anytime.',
+    'আপনার সব বাধ্যতামূলক নথি ও যোগাযোগের তথ্য যাচাই ও সংরক্ষিত হয়েছে! আপনার আবেদন তালিকা সম্পূর্ণ হয়েছে। আপনি চাইলে এখনো ঐচ্ছিক নথি পাঠাতে পারেন।',
+  );
+}
+
+export function helpMessage(locale: Locale): string {
+  return t(
+    locale,
+    'Commands: STATUS, MISSING, CONTINUE, LATER, STOP, REMINDERS ON. Send documents one by one or in a batch as PDF/JPEG/PNG.',
+    'কমান্ড: STATUS, MISSING, CONTINUE, LATER, STOP, REMINDERS ON। নথি এক এক করে বা একসাথে PDF/JPEG/PNG হিসেবে পাঠান।',
+  );
+}
+
+export function formatAdminAssignmentMessage(input: {
+  readonly requestId: string;
+  readonly token: string;
+  readonly fullName: string;
+  readonly nationality: string;
+  readonly degree: string;
+  readonly country: string;
+  readonly visaType: string;
+  readonly passportMasked: string;
+}): string {
+  return [
+    `New student ${input.requestId} — ${input.fullName}; ${input.nationality}; ${input.degree}; ${input.country}; ${input.visaType}; Passport ${input.passportMasked}.`,
+    `Choose owner: APPROVE ${input.requestId} ${input.token} Mukter  OR  APPROVE ${input.requestId} ${input.token} Own`,
+  ].join('\n');
+}

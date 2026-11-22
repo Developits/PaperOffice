@@ -1,0 +1,29 @@
+export interface DriveFileRef {
+  readonly id: string;
+  readonly name: string;
+  readonly parentId: string;
+  readonly size: number;
+}
+
+export interface DrivePort {
+  generateId(): Promise<string>;
+  resolveFolder(key: string, parentId: string, displayName?: string): Promise<string>;
+  upload(
+    id: string,
+    name: string,
+    parentId: string,
+    size: number,
+    bytes?: Buffer,
+    mimeType?: string,
+  ): Promise<DriveFileRef>;
+  get(id: string): Promise<DriveFileRef | null>;
+  archive(id: string, archiveKey: string): Promise<DriveFileRef | null>;
+}
+
+export interface SheetsPort {
+  readonly headers: readonly string[];
+  readRow(rowNumber: number): Promise<Map<string, string> | null>;
+  updateCells(rowNumber: number, values: Readonly<Record<string, string>>): Promise<void>;
+  readBack(rowNumber: number, key: string): Promise<string | null>;
+  findRowByUuid?(studentUuid: string): Promise<number | null>;
+}

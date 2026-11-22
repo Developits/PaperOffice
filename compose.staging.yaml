@@ -1,0 +1,24 @@
+# Staging template. Populate secrets from mounted secret files / .env at deploy time.
+services:
+  api:
+    environment:
+      ENVIRONMENT: staging
+      DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+  worker:
+    environment:
+      ENVIRONMENT: staging
+      DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+  scheduler:
+    environment:
+      ENVIRONMENT: staging
+      DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"

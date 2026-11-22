@@ -1,0 +1,28 @@
+# Production template (Bangladesh deployment; P0.2/P0.3 waived by owner 2026-11-21).
+# Mount read-only secret files (0600) and set PROVIDER_MODE=live in .env.
+services:
+  api:
+    environment:
+      ENVIRONMENT: production
+      PROVIDER_MODE: "${PROVIDER_MODE:-live}"
+      DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+  worker:
+    environment:
+      ENVIRONMENT: production
+      PROVIDER_MODE: "${PROVIDER_MODE:-live}"
+      DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+  scheduler:
+    environment:
+      ENVIRONMENT: production
+      PROVIDER_MODE: "${PROVIDER_MODE:-live}"
+      DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"

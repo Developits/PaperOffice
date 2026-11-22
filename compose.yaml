@@ -1,0 +1,95 @@
+name: paperoffice
+
+# Production-safe base: the database port is NEVER published here.
+# Local-only overrides live in compose.dev.yaml.
+services:
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      TZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks: [internal]
+
+  api:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    command: ["node", "dist/index.js"]
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - staging:/var/lib/paperoffice/staging:ro
+      - ${TEMP_ENCRYPTION_KEY_FILE:-./data/keys/temp.key}:/run/secrets/temp.key:ro
+      - ${FIELD_ENCRYPTION_KEY_FILE:-./data/keys/field.key}:/run/secrets/field.key:ro
+      - ${PASSPORT_HMAC_KEY_FILE:-./data/keys/passport.key}:/run/secrets/passport.key:ro
+    networks: [internal]
+
+  worker:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    command: ["node", "dist/worker.js"]
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - staging:/var/lib/paperoffice/staging
+      - ${TEMP_ENCRYPTION_KEY_FILE:-./data/keys/temp.key}:/run/secrets/temp.key:ro
+      - ${FIELD_ENCRYPTION_KEY_FILE:-./data/keys/field.key}:/run/secrets/field.key:ro
+      - ${PASSPORT_HMAC_KEY_FILE:-./data/keys/passport.key}:/run/secrets/passport.key:ro
+    networks: [internal]
+
+  scheduler:
+    build:
+      context: .
+      target: runtime
+    restart: unless-stopped
+    command: ["node", "dist/scheduler.js"]
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - staging:/var/lib/paperoffice/staging
+      - ${TEMP_ENCRYPTION_KEY_FILE:-./data/keys/temp.key}:/run/secrets/temp.key:ro
+      - ${FIELD_ENCRYPTION_KEY_FILE:-./data/keys/field.key}:/run/secrets/field.key:ro
+      - ${PASSPORT_HMAC_KEY_FILE:-./data/keys/passport.key}:/run/secrets/passport.key:ro
+    networks: [internal]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [api]
+    networks: [internal]
+
+volumes:
+  pgdata:
+  staging:
+  caddydata:
+  caddyconfig:
+
+networks:
+  internal:
+    driver: bridge
