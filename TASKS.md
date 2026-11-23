@@ -6,7 +6,7 @@
 
 Read `PRD.md`, `ARCHITECTURE.md`, `DATABASE.md`, and this file in that order before writing code. PRD wins for business behavior; architecture/database specify proposed technical implementation. If contradictory, identify conflict and request owner decision rather than silently invent business rules. The latest WhatsApp-first, per-document architecture supersedes every earlier design. Build only the current task slice; do not generate the entire project in one untested change. Update checkboxes and test results only after actual verified completion. Do not assume credentials, account eligibility, or free tiers.
 
-- Use official Meta Cloud API, not unofficial WhatsApp Web packages. User wants direct WhatsApp files and no upload webpage. Implement policy feature gate closed for real sensitive media, use synthetic fixtures; no collection of unredacted real passports/IDs until written approval. Never work around policy by migrating to personal account automation. No silent secure link alternative.
+- WhatsApp transport was switched by owner decision (2026-11-22) from Gupshup/Meta to the self-hosted **OpenWA** gateway (`WHATSAPP_PROVIDER=openwa` default) after the Gupshup sandbox never delivered inbound events. OpenWA is an unofficial WhatsApp Web/Baileys gateway, not an official Meta Cloud API: the owner accepted the account-restriction/ban risk and chose the existing business number. Gupshup and Meta adapters remain available as optional fallbacks. User wants direct WhatsApp files and no upload webpage. Implement the sensitive-media policy gate in runtime configuration, use synthetic fixtures, and never collect unredacted real passports/IDs in tests. No silent secure-link alternative.
 - Use Node.js TypeScript/Hono, PostgreSQL, encrypted private VPS files, pg-boss, Caddy and Docker Compose, Google Document AI Enterprise OCR and Gemini Flash on Vertex AI, Drive and Sheets. Preserve one student row per passport ID, passport-first, independent confirmation before each permanent save, any later order, consolidated progress reminders after queue drain, admin owner gate before first sync, nationality localization. No all-at-once upload form. VPS deployment is the approved V3 baseline.
 - Test synthetic data only. Never ask user to paste actual student ID documents into chat/Git/OpenCode. Do not include secrets, full sensitive identifiers or raw OCR in logs/fixtures. No real paid resource creation or production deployment without owner authorization.
 - Every slice: write tests first where practical, implement, typecheck/lint/test, record results/limitations, commit only if user requested/authorized. Keep task IDs in PR/commit notes. Always leave repo runnable. If command cannot run, say so. Use mocks for external providers until opt-in real sandbox integration.
@@ -31,7 +31,8 @@ Subsequent prompt: `Implement the next approved phase from TASKS.md. Read all co
 
 ## 3. Phase 0 — approvals and setup decisions (can proceed in parallel with mock development)
 
-- [ ] P0.1 Supply concrete Gupshup WhatsApp credentials in `.env` (`GUPSHUP_API_KEY`, `GUPSHUP_APP_NAME`, `GUPSHUP_SOURCE_NUMBER`, `GUPSHUP_WEBHOOK_TOKEN`) and register callback URL `https://<domain>/webhooks/gupshup?token=<GUPSHUP_WEBHOOK_TOKEN>`.
+- [ ] P0.1 Supply concrete Gupshup WhatsApp credentials in `.env` (`GUPSHUP_API_KEY`, `GUPSHUP_APP_NAME`, `GUPSHUP_SOURCE_NUMBER`, `GUPSHUP_WEBHOOK_TOKEN`) and register callback URL `https://<domain>/webhooks/gupshup?token=<GUPSHUP_WEBHOOK_TOKEN>`. *(Optional fallback after the OpenWA switch; Gupshup inbound delivery was never observed in the local sandbox.)*
+- [x] P0.1b Implement and test the OpenWA transport (`WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`, HMAC verification, `OpenWaWhatsappGateway` + media provider) with synthetic/fake-server tests. Live credentials, session linking, and a public webhook URL remain owner/VPS setup steps.
 - [x] P0.2 *(Waived by owner 2026-11-21 — Bangladesh operation)* Written Meta policy exception removed as a build/launch blocker; `DIRECT_SENSITIVE_MEDIA_ENABLED` defaults to `true` via configuration.
 - [x] P0.3 *(Waived / Not applicable by owner 2026-11-21 — Bangladesh operation)* EU GDPR, DPIA screening, and EU-only VPS residency gates removed as blockers; technical encryption/HMAC/signature/redaction controls remain active.
 - [ ] P0.4 Supply concrete `ADMIN_WA_ALLOWLIST` numbers and any custom Codice Fiscale locality codes in runtime config.
@@ -381,6 +382,34 @@ Completed local Debian 13 (Trixie) Gupshup Sandbox development setup without pur
 | `npm run test:e2e` | 1 file / 2 tests passed |
 | `npm run test:all` | all 123 tests passed |
 | Local & Public HTTPS `/webhooks/gupshup` checks | `403` missing/wrong token & wrong app; `400` bad JSON; `200` authorized probes & DLRs |
+
+## 11.9 OpenWA transport switch (2026-11-22)
+
+Owner selected OpenWA (`https://github.com/rmyndharis/OpenWA`) as the WhatsApp transport and asked for it to be implemented and pushed before VPS provisioning. Gupshup inbound delivery had never arrived in the local sandbox, so the transport was replaced while keeping all domain logic, business rules, and existing provider tests.
+
+- Added `WHATSAPP_PROVIDER=openwa` (new default), `OPENWA_BASE_URL`, `OPENWA_API_KEY`, `OPENWA_SESSION_ID`, `OPENWA_WEBHOOK_SECRET`, `OPENWA_TIMEOUT_MS` (`src/config.ts`, `.env.example`), routed `/webhooks/openwa` in `Caddyfile`, and synced `PRD.md` / `ARCHITECTURE.md` channel docs.
+- Added `POST /webhooks/openwa` and `GET /webhooks/openwa` (`src/app.ts`): raw-body HMAC-SHA256 verification of `X-OpenWA-Signature: sha256=<hex>` with fail-closed secret handling, session-id check, non-sensitive audit logging, durable processing, and fast `200` ACK.
+- Added `src/conversation/openwa-webhook.ts` and `pending` ack handling in `src/jobs/outbox.ts`: normalizes `message.received`, `message.ack`, `message.failed`; ignores group/channel/status/own-send echoes and unrelated lifecycle events; encodes `(chatId, messageId)` into an opaque media id.
+- Added `src/adapters/openwa-rest.ts`: `send-text` outbound with `X-API-Key`, `@c.us`/`@lid` address handling, and media resolve/download restricted to the configured OpenWA session media route.
+- Wired live provider selection in `src/runtime/providers.ts`; live OpenWA mode requires both `OPENWA_API_KEY` and `OPENWA_SESSION_ID`.
+- Added unit tests (`tests/unit/openwa-webhook.test.ts`), adapter fake-server tests (`tests/integration/openwa-rest.test.ts`), and a full HTTP + PostgreSQL + worker flow (`tests/integration/openwa-http.test.ts`) covering signature rejection, onboarding, media staging, masked outbound preview, and delivery-ack reconciliation.
+
+| Command | Result |
+|---|---|
+| `npm run typecheck` | pass |
+| `npm run lint` | pass |
+| `npm test` | 16 files / 78 tests passed |
+| `npm run test:integration` | 20 files / 58 tests passed (real PostgreSQL 17 + fake OpenWA/Gupshup/Meta/Google servers) |
+| `npm run test:e2e` | 1 file / 2 tests passed |
+| `npm run test:all` | 138 tests passed in sequence |
+
+Known limitations, recorded honestly:
+- OpenWA is an unofficial WhatsApp Web/Baileys gateway. Account restriction or ban remains possible; the owner accepted that risk and chose the existing business number.
+- OpenWA exposes no interactive quick-reply send. Buttons are rendered as a numbered text list; the current workflow sends text commands.
+- Gupshup/Meta approved templates are not available. Template messages degrade to plain text; the outbox service-window policy still applies.
+- Inbound media requires OpenWA to retain the message bytes; a message with no stored media cannot be staged.
+- Local live OpenWA inbound verification passed (2026-11-23, `PROVIDER_MODE=mock`): linked WhatsApp session reached `status=ready`, signed webhook deliveries (`test`, `session.status`, and real `message.received`) verified HMAC-SHA256 + `OPENWA_SESSION_ID` (`HTTP 200 OK`), persisted `contacts`/`applications`/`inbound_messages`, executed `pg-boss` `dispatch` jobs to `SUCCEEDED`, and queued `PRIVACY_NOTICE` in `outbox`.
+- Live outbound delivery (`PROVIDER_MODE=live`), real Google Cloud/Workspace credentials, and OVH VPS deployment remain unverified and are the next VPS step.
 
 ## 12. Definition of done for each task and release
 

@@ -8,7 +8,7 @@ Read [PRD.md](PRD.md) first. V3.0 replaces the V2.0 serverless design with a sin
 
 | Layer | Selected implementation |
 |---|---|
-| Channel | Official WhatsApp Business API via **Gupshup** (`WHATSAPP_PROVIDER=gupshup`, `POST /webhooks/gupshup`, `api.gupshup.io/wa/api/v1/msg`; optional Meta Cloud API fallback) |
+| Channel | Self-hosted **OpenWA** WhatsApp gateway (`WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`, `X-OpenWA-Signature` HMAC-SHA256; Gupshup and Meta Cloud API remain optional fallbacks) |
 | Host | OVHcloud VPS-1, Ubuntu 24.04 LTS, 2 vCPU / 4 GB RAM / 40 GB NVMe; approved EU region |
 | API | Node.js supported LTS, TypeScript strict, Hono with Node adapter; behind Caddy HTTPS |
 | State | PostgreSQL 17 (proposed supported major), node-postgres, versioned SQL migrations |
@@ -83,7 +83,8 @@ Use dependency injection and fake providers in local tests. Production secrets n
 ### HTTP routes
 
 - `GET /` and `GET /healthz`: non-sensitive service/liveness info; separate protected `/readyz` and `/metrics` admin checks.
-- `GET /webhooks/gupshup` & `POST /webhooks/gupshup` (primary): validate optional shared token (`?token=...` or `x-gupshup-webhook-token`, constant-time) and expected `app` name; accept empty dashboard verification probes; normalize Gupshup v2 `message` (`text`, `image`, `file`, `button_reply`, `list_reply`), `message-event` (`gsId`-correlated DLRs), and `user-event` probes; persist minimal inbox + durable job in one PostgreSQL transaction and ACK 200 immediately after commit. Media URLs are allowlisted strictly to `GUPSHUP_ALLOWED_MEDIA_HOSTS` (`filemanager.gupshup.io`) with redirect host checks.
+- `GET /webhooks/openwa` & `POST /webhooks/openwa` (primary): validate raw-body HMAC-SHA256 `X-OpenWA-Signature: sha256=<hex>` (fail-closed on empty/`replace_me` `OPENWA_WEBHOOK_SECRET`) and `OPENWA_SESSION_ID`; normalize `message.received` (`text`, `image`, `document`, `button`), `message.ack` (`pending`/`sent`/`delivered`/`read`/`failed`), and `message.failed`; ignore group/channel/status/own-send echoes and lifecycle events; encode `(chatId, messageId)` into opaque `openwa|v1|...` media IDs fetched strictly from the configured OpenWA session media route (`GET /api/sessions/{sessionId}/messages/{chatId}/{messageId}/media`); persist minimal inbox + durable job in one PostgreSQL transaction and ACK 200 immediately after commit.
+- `GET /webhooks/gupshup` & `POST /webhooks/gupshup` (optional fallback): validate shared token (`?token=...` or `x-gupshup-webhook-token`, constant-time) and expected `app` name; accept empty dashboard verification probes; normalize Gupshup v2 `message`, `message-event`, and `user-event` probes; media URLs allowlisted strictly to `GUPSHUP_ALLOWED_MEDIA_HOSTS` (`filemanager.gupshup.io`).
 - `GET /webhooks/whatsapp` & `POST /webhooks/whatsapp` (optional Meta Cloud API fallback): validate verify token / `X-Hub-Signature-256` HMAC-SHA256, WABA/phone ID, normalize and commit atomically.
 - Protected staff endpoints or CLI: list pending issues, inspect minimal necessary evidence, requeue, pause/resume, review strict requirements and applicable parent parts, resolve duplicate/identity, handle deletion. Use authenticated principals (SSH admin CLI / MFA-protected staff access and server-side role verification), with owner-level authorization. No arbitrary file/URL fetch endpoints.
 

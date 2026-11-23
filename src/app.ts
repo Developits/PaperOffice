@@ -6,6 +6,9 @@ import { normalizeWebhook } from './conversation/webhook.js';
 import {
   normalizeGupshupWebhook, verifyGupshupWebhookToken,
 } from './conversation/gupshup-webhook.js';
+import {
+  normalizeOpenWaWebhook, verifyOpenWaWebhookSignature,
+} from './conversation/openwa-webhook.js';
 import { handleInboundMessage } from './conversation/messages.js';
 import { applyProviderStatus } from './jobs/outbox.js';
 import { increment, snapshot } from './security/metrics.js';
@@ -29,7 +32,9 @@ export function createApp(deps: AppDependencies): Hono {
     service: 'PaperOffice',
     ok: true,
     whatsappProvider: config.WHATSAPP_PROVIDER,
-    webhook: config.WHATSAPP_PROVIDER === 'gupshup' ? '/webhooks/gupshup' : '/webhooks/whatsapp',
+    webhook: config.WHATSAPP_PROVIDER === 'gupshup'
+      ? '/webhooks/gupshup'
+      : config.WHATSAPP_PROVIDER === 'openwa' ? '/webhooks/openwa' : '/webhooks/whatsapp',
   }));
 
   app.get('/healthz', (c) => c.json({
@@ -81,7 +86,18 @@ export function createApp(deps: AppDependencies): Hono {
     console.log(`[gupshup-webhook] ${new Date().toISOString()} ${line}`);
   }
 
-  // --- Gupshup WhatsApp Webhook (primary channel) ---
+  function logOpenWa(line: string): void {
+    // Strictly non-sensitive metadata only: no text, chat ids, headers, or secrets.
+    console.log(`[openwa-webhook] ${new Date().toISOString()} ${line}`);
+  }
+
+  function safeOpenWaEvent(payload: unknown): string {
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return 'missing';
+    const event = (payload as Record<string, unknown>)['event'];
+    return typeof event === 'string' ? event.slice(0, 64) : 'missing';
+  }
+
+  // --- Gupshup WhatsApp Webhook (optional fallback) ---
   app.get('/webhooks/gupshup', (c) => {
     const started = Date.now();
     if (!verifyGupshupWebhookToken(
@@ -179,6 +195,84 @@ export function createApp(deps: AppDependencies): Hono {
       + ` ms=${Date.now() - started}`,
     );
     // Fast 200 ACK immediately after durable PostgreSQL commit.
+    return c.text('');
+  });
+
+  // --- OpenWA self-hosted WhatsApp gateway (primary channel — POST /webhooks/openwa) ---
+  app.get('/webhooks/openwa', (c) => c.text('OK'));
+
+  app.post('/webhooks/openwa', async (c) => {
+    const started = Date.now();
+    const raw = Buffer.from(await c.req.arrayBuffer());
+    if (!verifyOpenWaWebhookSignature(
+      raw,
+      c.req.header('x-openwa-signature'),
+      config.OPENWA_WEBHOOK_SECRET,
+    )) {
+      increment('webhook.openwa.rejected');
+      increment('webhook.openwa.rejected.signature');
+      logOpenWa(`method=POST status=403 reason=SIGNATURE_MISMATCH ms=${Date.now() - started}`);
+      return c.text('Forbidden', 403);
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(raw.toString('utf8'));
+    } catch {
+      increment('webhook.openwa.bad_request');
+      logOpenWa(`method=POST status=400 reason=BAD_JSON ms=${Date.now() - started}`);
+      return c.text('Bad request', 400);
+    }
+
+    const eventName = safeOpenWaEvent(payload);
+    const normalized = normalizeOpenWaWebhook(payload, {
+      ...(config.OPENWA_SESSION_ID.length > 0 ? { sessionId: config.OPENWA_SESSION_ID } : {}),
+    });
+    if (!normalized.accepted) {
+      increment('webhook.openwa.rejected');
+      const status = normalized.reason === 'WRONG_SESSION' ? 403 : 400;
+      increment(normalized.reason === 'WRONG_SESSION'
+        ? 'webhook.openwa.rejected.wrong_session'
+        : 'webhook.openwa.rejected.invalid_payload');
+      logOpenWa(
+        `method=POST status=${status} reason=${normalized.reason ?? 'REJECTED'}`
+        + ` event=${eventName} ms=${Date.now() - started}`,
+      );
+      return c.text(status === 403 ? 'Forbidden' : 'Bad request', status);
+    }
+    increment('webhook.openwa.accepted');
+    increment(`webhook.openwa.event.${eventName}`);
+
+    let persisted = 0;
+    const outcomes: string[] = [];
+    for (const event of normalized.events) {
+      if (event.kind === 'status') {
+        const updated = await applyProviderStatus(pool, event.statusId, event.status);
+        outcomes.push(`status:${event.status}:${updated ? 'updated' : 'noop'}`);
+      } else {
+        const res = await handleInboundMessage(pool, {
+          waHmacKey,
+          passportHmacKey: waHmacKey,
+          fieldKey,
+          keyVersion: config.KEY_VERSION,
+          tokenKey: fieldKey,
+          adminAllowlist,
+          sensitiveMediaEnabled: config.DIRECT_SENSITIVE_MEDIA_ENABLED,
+          reviewDeferSeconds: config.REVIEW_DEFER_SECONDS,
+          tempRetentionDays: config.TEMP_RETENTION_DAYS,
+          now: clock(),
+        }, event);
+        if (res.accepted) persisted += 1;
+        outcomes.push(`msg:${event.type}:${res.kind}`);
+      }
+    }
+    logOpenWa(
+      `method=POST status=200 reason=OK event=${eventName}`
+      + (normalized.ignoredEvent !== undefined ? ` ignored=${normalized.ignoredEvent}` : '')
+      + ` events=${normalized.events.length} persisted=${persisted}`
+      + (outcomes.length > 0 ? ` outcomes=${outcomes.join(',')}` : '')
+      + ` ms=${Date.now() - started}`,
+    );
     return c.text('');
   });
 

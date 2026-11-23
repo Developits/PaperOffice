@@ -4,6 +4,7 @@ import { parseCsv } from '../config.js';
 import type { WhatsAppGateway } from '../adapters/whatsapp.js';
 import { RecordingWhatsappGateway } from '../adapters/whatsapp.js';
 import { GupshupWhatsappGateway } from '../adapters/gupshup-rest.js';
+import { OpenWaWhatsappGateway } from '../adapters/openwa-rest.js';
 import { MetaWhatsappGateway } from '../adapters/whatsapp-rest.js';
 import type { MediaProvider } from '../adapters/media.js';
 import { MockMediaProvider } from '../adapters/media.js';
@@ -64,7 +65,19 @@ export async function buildRuntimeProviders(config: Config): Promise<RuntimeProv
 
   let whatsapp: WhatsAppGateway;
   let media: MediaProvider;
-  if (config.WHATSAPP_PROVIDER === 'gupshup') {
+  if (config.WHATSAPP_PROVIDER === 'openwa') {
+    if (config.OPENWA_API_KEY.length === 0 || config.OPENWA_SESSION_ID.length === 0) {
+      throw new Error('OPENWA_API_KEY_AND_SESSION_ID_REQUIRED_FOR_LIVE_MODE');
+    }
+    const openwa = new OpenWaWhatsappGateway({
+      baseUrl: config.OPENWA_BASE_URL,
+      apiKey: config.OPENWA_API_KEY,
+      sessionId: config.OPENWA_SESSION_ID,
+      timeoutMs: config.OPENWA_TIMEOUT_MS,
+    });
+    whatsapp = openwa;
+    media = openwa;
+  } else if (config.WHATSAPP_PROVIDER === 'gupshup') {
     const allowedHosts = parseCsv(config.GUPSHUP_ALLOWED_MEDIA_HOSTS);
     const gupshup = new GupshupWhatsappGateway({
       baseUrl: config.GUPSHUP_BASE_URL,

@@ -23,18 +23,23 @@ cloudflared tunnel --url http://localhost:3000
 ```
 
 Quick local checks:
-- `curl http://localhost:3000/` → `{"service":"PaperOffice","ok":true,"whatsappProvider":"gupshup","webhook":"/webhooks/gupshup"}`
+- `curl http://localhost:3000/` → `{"service":"PaperOffice","ok":true,"whatsappProvider":"openwa","webhook":"/webhooks/openwa"}`
 - `curl http://localhost:3000/healthz` → `ok: true`, `sensitiveMediaEnabled: false` (in local synthetic mode)
-- `curl -i -X POST http://localhost:3000/webhooks/gupshup -d '{}'` → `403 Forbidden` (missing token rejected)
-- Authorized `POST /webhooks/gupshup` with `x-gupshup-webhook-token` header → `200 OK`
+- `curl -i -X POST http://localhost:3000/webhooks/openwa -d '{}'` → `403 Forbidden` (missing signature rejected)
+- Signed `POST /webhooks/openwa` with `X-OpenWA-Signature: sha256=<HMAC>` → `200 OK`
+
+OpenWA itself runs privately on `127.0.0.1:2785` by default. Link a session in its dashboard, then register `https://<public-host>/webhooks/openwa` for `message.received`, `message.ack`, and `message.failed` with the same secret as `OPENWA_WEBHOOK_SECRET`.
 
 ## Local troubleshooting
 
 - **`password authentication failed for user "paperoffice"`**: Host Debian `postgresql` service grabbed port `5432`. Run `sudo systemctl stop postgresql` and restart Compose postgres (`sudo docker compose -f compose.yaml -f compose.dev.yaml up -d postgres`).
-- **`403 Forbidden` on `/webhooks/gupshup`**: Verify `GUPSHUP_WEBHOOK_TOKEN` in `.env` is not empty or `replace_me`, and that the request sends the exact secret in header `x-gupshup-webhook-token` (or `?token=`) and `app` matches `GUPSHUP_APP_NAME` (`PaperOffice`).
-- **Quick Tunnel URL changes on restart**: `trycloudflare.com` Quick Tunnel hostnames are ephemeral. After restarting `cloudflared`, update `PUBLIC_BASE_URL` in `.env` and update the Callback URL in the Gupshup Dashboard.
-- **No outbound WhatsApp reply sent**: In local safe testing `PROVIDER_MODE=mock` records outbound messages in memory without calling `api.gupshup.io` (zero charges). Switch to `PROVIDER_MODE=live` only when explicitly testing live Gupshup delivery.
-- **Inbound files return `200 OK` without staging**: Expected when `DIRECT_SENSITIVE_MEDIA_ENABLED=false` (synthetic/safe local mode).
+- **`403 Forbidden` on `/webhooks/openwa`**: Verify `OPENWA_WEBHOOK_SECRET` in `.env` is not empty or `replace_me`, and that the OpenWA webhook secret matches it exactly. OpenWA signs the raw body with HMAC-SHA256 in `X-OpenWA-Signature: sha256=<hex>`.
+- **`403 Forbidden` on `/webhooks/openwa` with a valid signature**: The event's `sessionId` does not match `OPENWA_SESSION_ID`. Copy the session UUID from the OpenWA dashboard.
+- **No OpenWA outbound reply sent**: In local safe testing `PROVIDER_MODE=mock` records outbound messages in memory without calling OpenWA. Switch to `PROVIDER_MODE=live` only when explicitly testing live delivery, and confirm `OPENWA_API_KEY` and `OPENWA_SESSION_ID`.
+- **OpenWA session disconnected**: Re-link the session in the OpenWA dashboard (QR/pairing code). Keep the session volume mounted so credentials survive restarts.
+- **Inbound files return `200 OK` without staging**: Expected when `DIRECT_SENSITIVE_MEDIA_ENABLED=false` (synthetic/safe local mode), or when OpenWA stored no media bytes for the message.
+- **Quick Tunnel URL changes on restart**: `trycloudflare.com` Quick Tunnel hostnames are ephemeral. After restarting `cloudflared`, update `PUBLIC_BASE_URL` and the OpenWA webhook URL.
+- **Gupshup fallback `403`**: Verify `GUPSHUP_WEBHOOK_TOKEN` and the `x-gupshup-webhook-token` header; see `docs/PROVIDER_SETUP.md`.
 
 ## OVH VPS deployment (portable production path)
 
@@ -44,7 +49,7 @@ Quick local checks:
    ```bash
    docker compose -f compose.yaml -f compose.prod.yaml up -d
    ```
-4. Update the Gupshup Dashboard Callback URL from the temporary `trycloudflare.com` hostname to `https://<domain>/webhooks/gupshup` with the production `x-gupshup-webhook-token` header.
+4. Update the OpenWA webhook URL to `https://<domain>/webhooks/openwa` (events `message.received`, `message.ack`, `message.failed`) with the production `OPENWA_WEBHOOK_SECRET`. If Gupshup is used as fallback, update its Callback URL to `https://<domain>/webhooks/gupshup` with `x-gupshup-webhook-token`.
 5. Confirm `/healthz`, protected `/readyz` and `/metrics` (with `x-admin-token`), worker heartbeat, and scheduler sweeps.
 
 ## Backup and restore

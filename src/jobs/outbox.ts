@@ -145,7 +145,7 @@ export async function applyProviderStatus(
     );
     return (result.rowCount ?? 0) > 0;
   }
-  if (status === 'enqueued') {
+  if (status === 'enqueued' || status === 'pending') {
     const result = await pool.query(
       `UPDATE outbox SET updated_at=now()
        WHERE provider_message_id=$1 AND state IN ('UNKNOWN','SENT')`, [providerMessageId],

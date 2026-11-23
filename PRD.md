@@ -12,7 +12,7 @@ This specification supersedes the earlier web upload form, the all-documents-at-
 
 | Decision | Specification |
 |---|---|
-| Channel | Official WhatsApp Business API via Gupshup (`POST /webhooks/gupshup`, `api.gupshup.io/wa/api/v1/msg`; optional Meta Cloud API fallback) |
+| Channel | Self-hosted **OpenWA** WhatsApp gateway (`WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`; owner decision 2026-11-22 accepting unofficial WhatsApp Web/Baileys ban risk; Gupshup and Meta Cloud API remain optional fallbacks) |
 | Collection | Sequential conversation; passport first; remaining documents in any order |
 | Persistence | PostgreSQL; encrypted private temporary VPS files |
 | Extraction | Google Document AI Enterprise OCR, then Gemini Flash on Vertex AI |

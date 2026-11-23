@@ -7,6 +7,7 @@ Version 3.0 is authoritative and supersedes all earlier versions.
 ## Build rules (Updated 2026-11-21 — Owner Full-Build Authorization)
 
 - Full build authorized across all phases. Operating in Bangladesh: Phase 0 blockers `P0.2` (Meta written exception) and `P0.3` (EU GDPR/DPIA/EU-only residency) are waived by the owner.
+- WhatsApp transport is **OpenWA** (`WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`) by owner decision on 2026-11-22; Gupshup and Meta adapters remain optional fallbacks. OpenWA is an unofficial WhatsApp Web/Baileys gateway and carries account-restriction/ban risk accepted by the owner.
 - `DIRECT_SENSITIVE_MEDIA_ENABLED` is controlled by runtime configuration (default `true`); do not hardcode it `false`.
 - Use synthetic data in automated unit/integration/e2e tests; live external API calls run only when `PROVIDER_MODE=live` and valid runtime secrets are supplied via `.env` / mounted key files.
 - Never invent a business rule. If a rule is unclear, stop and ask the owner.

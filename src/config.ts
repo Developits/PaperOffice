@@ -29,8 +29,8 @@ export const configSchema = z.object({
   TEMP_RETENTION_DAYS: z.coerce.number().int().positive().default(7),
   POST_SYNC_TEMP_RETENTION_HOURS: z.coerce.number().int().positive().default(24),
 
-  // WhatsApp channel provider ('gupshup' primary; 'meta' optional)
-  WHATSAPP_PROVIDER: z.enum(['gupshup', 'meta']).default('gupshup'),
+  // WhatsApp channel provider ('openwa' self-hosted primary; 'gupshup' and 'meta' optional)
+  WHATSAPP_PROVIDER: z.enum(['gupshup', 'meta', 'openwa']).default('openwa'),
 
   // Gupshup WhatsApp API
   GUPSHUP_BASE_URL: z.string().default('https://api.gupshup.io'),
@@ -39,6 +39,14 @@ export const configSchema = z.object({
   GUPSHUP_SOURCE_NUMBER: z.string().default(''),
   GUPSHUP_WEBHOOK_TOKEN: z.string().default(''),
   GUPSHUP_ALLOWED_MEDIA_HOSTS: z.string().default('filemanager.gupshup.io'),
+
+  // OpenWA self-hosted WhatsApp gateway (unofficial WhatsApp Web session).
+  // Webhook: POST /webhooks/openwa, signed with OPENWA_WEBHOOK_SECRET.
+  OPENWA_BASE_URL: z.string().default('http://127.0.0.1:2785'),
+  OPENWA_API_KEY: z.string().default(''),
+  OPENWA_SESSION_ID: z.string().default(''),
+  OPENWA_WEBHOOK_SECRET: z.string().default(''),
+  OPENWA_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
 
   // Meta WhatsApp Cloud API (optional fallback)
   META_BASE_URL: z.string().default('https://graph.facebook.com'),

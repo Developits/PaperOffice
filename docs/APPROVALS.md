@@ -13,6 +13,15 @@
 - [ ] Pending concrete sandbox/live credentials in local `.env` (never committed): `GUPSHUP_API_KEY`, `GUPSHUP_APP_NAME`, `GUPSHUP_SOURCE_NUMBER`, `GUPSHUP_WEBHOOK_TOKEN`.
 - Approver: owner | Date: 2026-11-22
 
+## P0.1b — WhatsApp transport switch to OpenWA (OWNER DECISION)
+
+- [x] Owner selected **OpenWA** (`https://github.com/rmyndharis/OpenWA`, `WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`) as the primary transport on 2026-11-22 after Gupshup sandbox inbound delivery was never observed.
+- [x] Owner chose the **existing business WhatsApp number** for the OpenWA session.
+- [x] OpenWA transport implemented and verified with synthetic/fake-server tests: signed webhook, normalization, outbound send, media fetch, delivery acknowledgements, and full PostgreSQL/worker flow.
+- [ ] Pending VPS setup (never committed): `OPENWA_BASE_URL`, `OPENWA_API_KEY`, `OPENWA_SESSION_ID`, `OPENWA_WEBHOOK_SECRET`; link the session and register `https://<domain>/webhooks/openwa`.
+- **Risk accepted:** OpenWA is an unofficial WhatsApp Web/Baileys gateway. Account restriction or a permanent ban is possible; a dedicated number is normally recommended. The owner was informed and selected the existing business number.
+- Approver: owner | Date: 2026-11-22
+
 ## P0.2 — Sensitive-media policy gate (WAIVED BY OWNER)
 
 - [x] **Waived by owner (2026-11-21):** Written Meta policy clarification/exception removed as a build and launch blocker.
