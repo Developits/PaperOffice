@@ -21,7 +21,7 @@ describe('pg-boss bootstrap', () => {
         `SELECT count(*)::text AS count FROM pg_tables
          WHERE schemaname='public' AND tablename <> 'schema_migrations'`,
       );
-      expect(Number(domain.rows[0]?.count)).toBe(29);
+      expect(Number(domain.rows[0]?.count)).toBe(34);
     } finally {
       await stopBoss(boss);
     }

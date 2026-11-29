@@ -13,6 +13,12 @@ export function privacyNoticeMessage(): string {
   ].join('\n');
 }
 
+export function sensitiveMediaConsentMessage(locale: Locale = 'en'): string {
+  return t(locale,
+    'Before sending sensitive documents, reply CONSENT_SENSITIVE to explicitly consent to collecting and processing your sensitive admissions documents (including passport) for your application. Reply STOP anytime to withdraw sensitive-media consent and stop reminders. Withdrawal blocks future intake and queued processing; already-running work may finish, and it does not delete already saved records. Do not send documents until consent is confirmed.',
+    'সংবেদনশীল নথি পাঠানোর আগে, আপনার আবেদনের জন্য পাসপোর্টসহ সংবেদনশীল ভর্তি নথি সংগ্রহ ও প্রক্রিয়াকরণে স্পষ্ট সম্মতি দিতে CONSENT_SENSITIVE লিখুন। সম্মতি প্রত্যাহার ও রিমাইন্ডার বন্ধ করতে যেকোনো সময় STOP লিখুন। প্রত্যাহার ভবিষ্যৎ সংগ্রহ ও অপেক্ষমাণ প্রক্রিয়াকরণ বন্ধ করে; ইতিমধ্যে চলমান কাজ শেষ হতে পারে এবং সংরক্ষিত তথ্য মুছে যায় না। সম্মতি নিশ্চিত না হওয়া পর্যন্ত নথি পাঠাবেন না।');
+}
+
 export function askDegreeMessage(): string {
   return 'Which degree are you applying for? Reply BACHELOR or MASTER.';
 }

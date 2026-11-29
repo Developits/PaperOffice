@@ -3,7 +3,7 @@ import type { Locale, RequirementStatus } from '../domain/enums.js';
 import { decryptField } from '../security/encryption.js';
 import { withTransaction, queryOne } from '../repositories/db.js';
 import { enqueueOutboxMessage } from '../repositories/records.js';
-import { openReviewConfirmation } from '../conversation/confirmation.js';
+import { openReviewConfirmation, extractionWarnings } from '../conversation/confirmation.js';
 import { buildProgress } from '../conversation/progress.js';
 import { formatProgressSummary, formatReviewPreview } from '../conversation/i18n.js';
 import { REQUIRED_CONTACT_FIELDS } from '../conversation/contact-fields.js';
@@ -126,7 +126,7 @@ export async function runBatchAndDeferralSweep(
     });
     const shortCode = review.token.slice(0, 8).toUpperCase();
     const replyLocale: Locale = doc.category === 'PASSPORT' && doc.status !== 'COLLECTING' ? 'en' : doc.locale;
-    const text = formatReviewPreview(replyLocale, doc.category ?? 'UNKNOWN', shortCode, review.preview);
+    const text = formatReviewPreview(replyLocale, doc.category ?? 'UNKNOWN', shortCode, review.preview, await extractionWarnings(pool, doc.extraction_id, config.fieldKey));
     await withTransaction(pool, async (client) => {
       await enqueueOutboxMessage(client, {
         id: `outbox:review:${review.id}`,

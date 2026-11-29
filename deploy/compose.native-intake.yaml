@@ -1,0 +1,69 @@
+# Opt-in override for the main compose.yaml, NOT the live pilot compose.
+# Build local images first. Both services require ONE immutable fresh snapshot.
+# No env_file, application keys, storage, networking or public endpoint in tools.
+services:
+  worker:
+    image: paperoffice-worker-intake:local
+    environment:
+      SCANNER_MODE: native
+      SCANNER_SOCKET_PATH: /run/paperoffice-validator/validate.sock
+      # Existing .env intake flags are NOT enabled by this override.
+    group_add: ["1000"]
+    volumes:
+      - validator_socket:/run/paperoffice-validator:ro
+    depends_on:
+      validator:
+        condition: service_started
+  native_scanner:
+    image: paperoffice-native-scanner:local
+    network_mode: none
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    cpus: 0.75
+    pids_limit: 48
+    restart: "on-failure:3"
+    ulimits:
+      nofile: 128
+      fsize: 134217728
+    tmpfs:
+      - /scratch:rw,noexec,nosuid,size=96m,uid=1000,gid=1000,mode=700
+    volumes:
+      - ${SCANNER_SIGNATURE_DIR:?set immutable signature snapshot}:/var/lib/clamav:ro
+      - scanner_socket:/run/paperoffice-scanner
+  validator:
+    image: paperoffice-validator:local
+    network_mode: none
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 48
+    restart: "on-failure:3"
+    ulimits:
+      nofile: 128
+      fsize: 134217728
+    tmpfs:
+      - /scratch:rw,noexec,nosuid,size=96m,uid=1000,gid=1000,mode=700
+    volumes:
+      - ${SCANNER_SIGNATURE_DIR:?set same immutable signature snapshot}:/var/lib/clamav:ro
+      - scanner_socket:/run/paperoffice-scanner:ro
+      - validator_socket:/run/paperoffice-validator
+    depends_on:
+      native_scanner:
+        condition: service_healthy
+volumes:
+  scanner_socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,uid=1000,gid=1000,mode=770,noexec,nosuid
+  validator_socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=1m,uid=1000,gid=1000,mode=770,noexec,nosuid

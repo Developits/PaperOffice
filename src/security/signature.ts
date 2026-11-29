@@ -5,6 +5,7 @@ export function verifyWebhookSignature(
   signatureHeader: string | undefined,
   appSecret: string,
 ): boolean {
+  if (appSecret.trim().length === 0 || appSecret.trim() === 'replace_me') return false;
   if (signatureHeader === undefined || !signatureHeader.startsWith('sha256=')) return false;
   const providedHex = signatureHeader.slice('sha256='.length);
   const provided = Buffer.from(providedHex, 'hex');

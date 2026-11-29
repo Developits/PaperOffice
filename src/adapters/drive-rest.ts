@@ -46,10 +46,11 @@ export class DriveRestAdapter implements DrivePort {
     return id;
   }
 
-  private async findByCaseKey(key: string): Promise<string | null> {
+  private async findByCaseKey(key: string, parentId: string): Promise<string | null> {
     const escaped = key.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const parent = parentId.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const query = encodeURIComponent(
-      `appProperties has {key='case_key' and value='${escaped}'} and trashed=false`,
+      `appProperties has {key='case_key' and value='${escaped}'} and '${parent}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
     );
     const listed = await requestJson<ListResponse>({
       url: `${this.config.baseUrl}/files?q=${query}&fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true`,
@@ -76,22 +77,22 @@ export class DriveRestAdapter implements DrivePort {
   }
 
   async resolveFolder(key: string, parentId: string, displayName?: string): Promise<string> {
-    const existing = await this.findByCaseKey(key);
-    if (existing !== null) return existing;
-
     // For 3-part student keys (owner/country/studentId) with a displayName,
     // ensure Owner / Country / Confirmed Full Name hierarchy under the owner root.
     let targetParentId = parentId;
     const segments = key.split('/');
     if (displayName !== undefined && segments.length === 3) {
       const countryKey = `${segments[0]}/${segments[1]}`;
-      const existingCountry = await this.findByCaseKey(countryKey);
+      const existingCountry = await this.findByCaseKey(countryKey, parentId);
       if (existingCountry !== null) {
         targetParentId = existingCountry;
       } else {
         targetParentId = await this.createFolderWithReadback(countryKey, parentId, sanitizeDriveSegment(segments[1]!));
       }
     }
+
+    const existing = await this.findByCaseKey(key, targetParentId);
+    if (existing !== null) return existing;
 
     let folderName = sanitizeDriveSegment(displayName ?? key);
     if (displayName !== undefined) {

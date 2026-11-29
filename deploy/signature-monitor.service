@@ -1,0 +1,20 @@
+[Unit]
+Description=PaperOffice local deployed-signature age observation
+
+[Service]
+Type=oneshot
+User=ubuntu
+UMask=0077
+WorkingDirectory=/home/ubuntu/projects/PaperOffice
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=true
+PrivateNetwork=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+MemoryMax=128M
+CPUQuota=25%
+TasksMax=16
+TimeoutStartSec=60
+ReadWritePaths=/home/ubuntu/.local/state/paperoffice-signatures
+ExecStart=/usr/bin/python3 deploy/native-scanner/signature_ops.py

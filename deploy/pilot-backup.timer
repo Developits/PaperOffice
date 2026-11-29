@@ -1,0 +1,11 @@
+[Unit]
+Description=PaperOffice daily encrypted database backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+Unit=pilot-backup.service
+
+[Install]
+WantedBy=timers.target

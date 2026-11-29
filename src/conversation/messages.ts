@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { pilotRecipientAllowed, canonicalPilotAddress } from '../security/live-pilot.js';
 import type { Pool, PoolClient } from 'pg';
 import type { NormalizedMessage } from './webhook.js';
 import type { Degree, Locale, VisaType } from '../domain/enums.js';
@@ -13,14 +14,14 @@ import { acceptInbound } from '../repositories/inbox.js';
 import { enqueueJob } from '../repositories/ledger.js';
 import { enqueueOutboxMessage, insertApplication, insertRequirements } from '../repositories/records.js';
 import { decryptField, encryptField } from '../security/encryption.js';
-import { hmacToken } from '../security/hmac.js';
+import { hmacHex, hmacToken, normalizePassportNumber } from '../security/hmac.js';
 import { maskPassport } from '../security/redaction.js';
 import {
   PRIVACY_NOTICE_VERSION, grantSensitiveMediaConsent, privacyAcknowledged,
-  withdrawSensitiveMediaConsent,
+  withdrawSensitiveMediaConsent, hasValidSensitiveMediaConsent, sensitiveIntakeAllowed,
 } from './consent.js';
 import { handleAdminMessage, parseAdminCommand } from './admin.js';
-import { maskPreview } from './confirmation.js';
+import { maskPreview, extractionWarnings } from './confirmation.js';
 import { mergeConfirmedFields, reserveOrMatchPassportIdentity } from './fields.js';
 import {
   REQUIRED_CONTACT_FIELDS, saveField, storeEstimatedCodiceFiscale,
@@ -29,10 +30,11 @@ import { buildLocalizedStatusSummary } from '../jobs/batch.js';
 import {
   askCountryMessage, askDegreeMessage, askInsideItalyMessage, askVisaTypeMessage,
   askContactFieldMessage, formatAdminAssignmentMessage, formatReviewPreview,
-  helpMessage, privacyNoticeMessage, requestPassportMessage, t,
+  helpMessage, privacyNoticeMessage, requestPassportMessage, sensitiveMediaConsentMessage, t,
 } from './i18n.js';
 
 export interface InboundContext {
+  readonly livePilotWaAllowlist?: string;
   readonly waHmacKey: Buffer;
   readonly fieldKey: Buffer;
   readonly passportHmacKey?: Buffer;
@@ -146,6 +148,10 @@ export async function handleInboundMessage(
   ctx: InboundContext,
   event: NormalizedMessage,
 ): Promise<InboundOutcome> {
+  if (!pilotRecipientAllowed(ctx.livePilotWaAllowlist, event.from)) {
+    return { accepted: false, contactId: '', applicationId: null, kind: 'POLICY_BLOCKED' };
+  }
+  if (ctx.livePilotWaAllowlist) event = { ...event, from: canonicalPilotAddress(event.from)! };
   const rawBody = (event.buttonId ?? event.text ?? '').trim();
 
   // Route admin approval commands before student conversation logic.
@@ -239,9 +245,22 @@ export async function handleInboundMessage(
       kind = 'PRIVACY_NOTICE';
     } else if (app !== null && (event.type === 'image' || event.type === 'document')) {
       // 3. Inbound media attachment -> stage securely; never reply while gated.
-      const sensitiveEnabled = ctx.sensitiveMediaEnabled ?? true;
-      if (!sensitiveEnabled) {
+      const allowed = sensitiveIntakeAllowed({
+        featureEnabled: ctx.sensitiveMediaEnabled ?? true,
+        privacyAcked: await privacyAcknowledged(client, app.id),
+        consentValid: await hasValidSensitiveMediaConsent(client, { applicationId: app.id, contactId }),
+      });
+      if (!allowed) {
         kind = 'POLICY_BLOCKED';
+        if (!isGated && !isPaused) {
+          outboxKind = 'SENSITIVE_MEDIA_GUIDANCE';
+          payload = !(ctx.sensitiveMediaEnabled ?? true)
+            ? t(app.locale, 'Document intake is currently unavailable. Do not send documents; contact staff for assistance.',
+              'নথি সংগ্রহ বর্তমানে বন্ধ। নথি পাঠাবেন না; সহায়তার জন্য কর্মীদের সাথে যোগাযোগ করুন।')
+            : !(await privacyAcknowledged(client, app.id))
+              ? privacyNoticeMessage()
+              : sensitiveMediaConsentMessage(app.locale);
+        }
       } else {
         const docId = `doc:${randomUUID()}`;
         const partId = `part:${randomUUID()}`;
@@ -322,6 +341,22 @@ export async function handleInboundMessage(
             applicationId: app.id, contactId, now: ctx.now,
           });
           kind = 'CONSENT_GRANTED';
+          outboxKind = 'CONSENT_GRANTED';
+          payload = t(app.locale, 'Sensitive-media consent recorded.', 'সংবেদনশীল নথির সম্মতি সংরক্ষিত হয়েছে।');
+          const pendingQuestion = app.onboarding_step === 'DEGREE' ? askDegreeMessage()
+            : app.onboarding_step === 'INSIDE_ITALY' ? askInsideItalyMessage()
+              : app.onboarding_step === 'COUNTRY' ? askCountryMessage()
+                : app.onboarding_step === 'VISA_TYPE' ? askVisaTypeMessage(true) : null;
+          if (pendingQuestion !== null) payload += `\n${pendingQuestion}`;
+          if (app.onboarding_step === 'READY' && app.status === 'AWAITING_PASSPORT') {
+            const counts = await queryOne<{ mandatory: string; optional: string }>(client,
+              `SELECT COUNT(*) FILTER (WHERE mandatory=1) AS mandatory,
+                      COUNT(*) FILTER (WHERE mandatory=0) AS optional
+               FROM requirements WHERE application_id=$1 AND checklist_revision=$2`,
+              [app.id, app.checklist_revision]);
+            outboxKind = 'REQUEST_PASSPORT';
+            payload = requestPassportMessage(Number(counts?.mandatory ?? 0), Number(counts?.optional ?? 0));
+          }
         }
       } else if (text === 'REMINDERS ON' || text === 'REMINDER ON') {
         await setReminderOptIn(client, contactId, app.id, true, ctx.now);
@@ -387,6 +422,19 @@ export async function handleInboundMessage(
           const snapshot = open.cipher_approved_snapshot
             ? JSON.parse(decryptField(open.cipher_approved_snapshot, ctx.fieldKey)) as Record<string, unknown>
             : {};
+          const reviewDoc = open.document_id
+            ? await queryOne<{ category: string | null }>(client, 'SELECT category FROM documents WHERE id=$1', [open.document_id])
+            : null;
+          const reviewName = typeof snapshot['full_name'] === 'string' && snapshot['full_name'].trim()
+            ? snapshot['full_name'].trim() : `${String(snapshot['given_names'] ?? '')} ${String(snapshot['surname'] ?? '')}`.trim();
+          const reviewNationality = typeof snapshot['nationality'] === 'string' ? snapshot['nationality'].trim().toUpperCase() : '';
+          const reviewNumber = typeof snapshot['passport_number'] === 'string' ? snapshot['passport_number'].trim() : '';
+          if (reviewDoc?.category === 'PASSPORT' && (!reviewName || reviewNumber.length < 4 || normalizeCountry(reviewNationality).code === null)) {
+            // Leave the exact revision OPEN so the documented EDIT command can repair missing identity.
+            outboxKind = 'PASSPORT_NEEDS_CLARIFICATION';
+            payload = `Passport nationality, full name, or passport number could not be resolved. Reply EDIT ${suppliedCode} full_name=...;passport_number=...;nationality=... or contact staff.`;
+            kind = 'POLICY_BLOCKED';
+          } else {
           await client.query(
             `UPDATE confirmations SET status='CONFIRMED', resolved_at=$2 WHERE id=$1`,
             [open.id, ctx.now],
@@ -498,23 +546,108 @@ export async function handleInboundMessage(
               }
             }
           } else if (docCategory === 'PASSPORT' && app.status === 'PASSPORT_RECOVERY' && app.owner_id !== null) {
-            await client.query(
-              `UPDATE applications SET status='PASSPORT_SYNCING', revision=revision+1, updated_at=$2 WHERE id=$1`,
-              [app.id, ctx.now],
-            );
-            await client.query(
-              `UPDATE documents SET state='CONFIRMED', confirmed_at=$2, updated_at=$2 WHERE id=$1`,
-              [open.document_id, ctx.now],
-            );
-            const syncJobId = `sync:${open.id}`;
-            await client.query(
-              `INSERT INTO sync_jobs
-                 (id, application_id, document_id, confirmation_id, target_revision, state, checkpoint, created_at, updated_at)
-               VALUES ($1,$2,$3,$4,$5,'QUEUED','CONFIRMED',$6,$6) ON CONFLICT (confirmation_id) DO NOTHING`,
-              [syncJobId, app.id, open.document_id, open.id, open.document_revision ?? 1, ctx.now],
-            );
-            jobKind = 'sync';
-            jobDocumentId = open.document_id;
+            const passportNumber = typeof snapshot['passport_number'] === 'string' ? snapshot['passport_number'].trim() : '';
+            const rawNat = typeof snapshot['nationality'] === 'string' ? snapshot['nationality'].trim().toUpperCase() : '';
+            const nationality = rawNat.length === 3 ? rawNat : normalizeCountry(rawNat).code;
+            const fullName = typeof snapshot['full_name'] === 'string' && snapshot['full_name'].trim().length > 0
+              ? snapshot['full_name'].trim()
+              : `${String(snapshot['given_names'] ?? '')} ${String(snapshot['surname'] ?? '')}`.trim();
+            const existingIdentity = app.student_id !== null
+              ? await queryOne<{ passport_lookup_hmac: string }>(
+                client,
+                `SELECT passport_lookup_hmac FROM passport_identities
+                 WHERE student_id=$1 AND status='CURRENT' LIMIT 1`,
+                [app.student_id],
+              )
+              : null;
+            const newHmac = passportNumber.length >= 4
+              ? hmacHex(ctx.passportHmacKey ?? ctx.waHmacKey, normalizePassportNumber(passportNumber))
+              : null;
+            const identityChanged = existingIdentity !== null && newHmac !== null
+              && existingIdentity.passport_lookup_hmac !== newHmac;
+
+            if (identityChanged) {
+              // PRD §4 step 5: if identity changes during passport recovery, invalidate owner
+              // assignment and re-enter the silent admin approval gate.
+              const passportRev = (open.document_revision ?? 1) + 1;
+              const requestId = `ownerreq:${app.id}:recovery:${passportRev}:${randomUUID().slice(0, 6)}`;
+              const requestToken = hmacToken(ctx.tokenKey, `${requestId}:${passportRev}`);
+              const expiresAt = new Date(new Date(ctx.now).getTime() + 7 * 86_400_000).toISOString();
+              const nextLocale: Locale = nationality === 'BGD' ? 'bn' : 'en';
+
+              await client.query(
+                `UPDATE owner_assignment_requests SET state='CANCELLED'
+                 WHERE application_id=$1 AND state='PENDING'`,
+                [app.id],
+              );
+              await client.query(
+                `UPDATE applications
+                 SET owner_id=NULL, owner_approved_at=NULL, status='AWAITING_OWNER_APPROVAL',
+                     confirmed_nationality=COALESCE($2, confirmed_nationality), locale=$3,
+                     revision=revision+1, updated_at=$4
+                 WHERE id=$1`,
+                [app.id, nationality, nextLocale, ctx.now],
+              );
+              await client.query(
+                `UPDATE documents SET state='CONFIRMED', confirmed_at=$2, updated_at=$2 WHERE id=$1`,
+                [open.document_id, ctx.now],
+              );
+              await client.query(
+                `UPDATE outbox SET state='CANCELLED', updated_at=$2
+                 WHERE application_id=$1 AND recipient_role='STUDENT' AND state IN ('QUEUED','RETRY')`,
+                [app.id, ctx.now],
+              );
+              await client.query(
+                `INSERT INTO owner_assignment_requests
+                   (id, application_id, passport_document_id, passport_revision, token_hmac, state, created_at, expires_at)
+                 VALUES ($1,$2,$3,$4,$5,'PENDING',$6,$7)
+                 ON CONFLICT (application_id, passport_document_id, passport_revision) DO NOTHING`,
+                [requestId, app.id, open.document_id, passportRev, requestToken, ctx.now, expiresAt],
+              );
+              const adminContactId = await resolveAdminContact(client, ctx);
+              if (adminContactId !== null) {
+                const adminText = formatAdminAssignmentMessage({
+                  requestId,
+                  token: requestToken,
+                  fullName: fullName || 'Unknown',
+                  nationality: nationality ?? 'UNK',
+                  degree: app.degree ?? 'UNKNOWN',
+                  country: app.current_country ?? 'UNKNOWN',
+                  visaType: app.visa_type ?? 'UNKNOWN',
+                  passportMasked: maskPassport(passportNumber),
+                });
+                await enqueueOutboxMessage(client, {
+                  id: `outbox:admin:${requestId}`,
+                  idempotencyKey: `admin:${requestId}`,
+                  contactId: adminContactId,
+                  applicationId: app.id,
+                  messageKind: 'OWNER_ASSIGNMENT',
+                  recipientRole: 'ADMIN',
+                  payload: adminText,
+                  fieldKey: ctx.fieldKey,
+                  keyVersion: ctx.keyVersion,
+                  now: ctx.now,
+                });
+              }
+            } else {
+              await client.query(
+                `UPDATE applications SET status='PASSPORT_SYNCING', revision=revision+1, updated_at=$2 WHERE id=$1`,
+                [app.id, ctx.now],
+              );
+              await client.query(
+                `UPDATE documents SET state='CONFIRMED', confirmed_at=$2, updated_at=$2 WHERE id=$1`,
+                [open.document_id, ctx.now],
+              );
+              const syncJobId = `sync:${open.id}`;
+              await client.query(
+                `INSERT INTO sync_jobs
+                   (id, application_id, document_id, confirmation_id, target_revision, state, checkpoint, created_at, updated_at)
+                 VALUES ($1,$2,$3,$4,$5,'QUEUED','CONFIRMED',$6,$6) ON CONFLICT (confirmation_id) DO NOTHING`,
+                [syncJobId, app.id, open.document_id, open.id, open.document_revision ?? 1, ctx.now],
+              );
+              jobKind = 'sync';
+              jobDocumentId = open.document_id;
+            }
           } else if (open.document_id !== null && (app.status === 'COLLECTING' || app.status === 'COMPLETE')) {
             await client.query(
               `UPDATE documents SET state='CONFIRMED', confirmed_at=$2, updated_at=$2 WHERE id=$1`,
@@ -531,6 +664,7 @@ export async function handleInboundMessage(
             jobDocumentId = open.document_id;
           }
           kind = 'REVIEW_CONFIRMED';
+          }
         }
       } else if (text.startsWith('EDIT ')) {
         const rest = rawBody.slice('EDIT '.length).trim();
@@ -582,6 +716,7 @@ export async function handleInboundMessage(
             docRow?.category ?? 'DOCUMENT',
             newToken.slice(0, 8).toUpperCase(),
             maskPreview(merged),
+            await extractionWarnings(client, open.extraction_id, ctx.fieldKey),
           );
           kind = 'REVIEW_EDITED';
         }
@@ -760,6 +895,17 @@ export async function handleInboundMessage(
           }
           kind = 'CONTACT_SAVED';
         }
+      }
+    }
+
+    // Never solicit an upload that admission would reject.
+    if (outboxKind === 'REQUEST_PASSPORT' && app !== null) {
+      if (!(ctx.sensitiveMediaEnabled ?? true)) {
+        outboxKind = 'SENSITIVE_MEDIA_UNAVAILABLE';
+        payload = 'Document intake is currently unavailable. Do not send documents; contact staff for assistance.';
+      } else if (!(await hasValidSensitiveMediaConsent(client, { applicationId: app.id, contactId }))) {
+        outboxKind = 'REQUEST_SENSITIVE_CONSENT';
+        payload = sensitiveMediaConsentMessage();
       }
     }
 

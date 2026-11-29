@@ -1,0 +1,9 @@
+# Only three compiled, dependency-free modules cross into the no-secret parser.
+FROM paperoffice-worker-intake:local AS app
+FROM paperoffice-image-tools:local
+COPY --from=app /app/dist/security/scanner.js /validator/security/scanner.js
+COPY --from=app /app/dist/security/validator-service.js /validator/security/validator-service.js
+COPY --from=app /app/dist/validator.js /validator/validator.js
+COPY validator-package.json /validator/package.json
+ENTRYPOINT ["/usr/local/bin/node", "/validator/validator.js"]
+HEALTHCHECK NONE

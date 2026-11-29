@@ -405,7 +405,7 @@ export async function ensureDefaultOwners(
             ('owner:own', 'Own', 'Own', $2, 1)
      ON CONFLICT (id) DO UPDATE SET
        drive_root_id = CASE WHEN EXCLUDED.drive_root_id <> '' THEN EXCLUDED.drive_root_id ELSE owners.drive_root_id END`,
-    [roots.mukter || 'root-mukter', roots.own || 'root-own'],
+    [roots.mukter, roots.own],
   );
 }
 

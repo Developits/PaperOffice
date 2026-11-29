@@ -57,6 +57,7 @@ function gateway(): OpenWaWhatsappGateway {
     baseUrl,
     apiKey: 'test-api-key',
     sessionId: 'session-1',
+    protocol: 'session-api',
     timeoutMs: 5_000,
   }, { retries: 0 });
 }

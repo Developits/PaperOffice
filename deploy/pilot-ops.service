@@ -1,0 +1,11 @@
+[Unit]
+Description=PaperOffice private pilot local health check
+After=docker.service
+
+[Service]
+Type=oneshot
+User=ubuntu
+UMask=0077
+WorkingDirectory=/home/ubuntu/projects/PaperOffice
+ExecStart=/usr/bin/python3 /home/ubuntu/projects/PaperOffice/deploy/pilot-ops.py health
+# No outbound alert integration: inspect journal/status.json locally.

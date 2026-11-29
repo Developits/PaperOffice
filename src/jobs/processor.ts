@@ -1,3 +1,5 @@
+import { messagingOnlyDisabled } from '../runtime/disabled.js';
+import { pilotRecipientAllowed } from '../security/live-pilot.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { RuntimeProviders } from '../runtime/providers.js';
@@ -10,14 +12,23 @@ import { decryptField } from '../security/encryption.js';
 import { diskUsagePercent } from '../security/scanner.js';
 import { increment } from '../security/metrics.js';
 import { stageMedia } from './media.js';
+import { defaultStagingQuotas, type StagingQuotaLimits } from '../repositories/staging-quota.js';
 import { runExtraction } from './extract.js';
 import { runSyncJob } from './sync.js';
 import { dispatchOutbox } from './outbox.js';
 import { runBatchAndDeferralSweep } from './batch.js';
 import { t } from '../conversation/i18n.js';
+import { hasValidSensitiveMediaConsent, privacyAcknowledged, sensitiveIntakeAllowed } from '../conversation/consent.js';
 
 export interface ProcessorDeps {
+  readonly stagingQuotas?: StagingQuotaLimits;
+  readonly liveMessagingOnly?: boolean;
+  readonly developerMediaOnly?: boolean;
+  readonly livePilotWaAllowlist?: string;
+  readonly scanConcurrency?: number;
+  readonly ocrConcurrency?: number;
   readonly pool: Pool;
+  readonly sensitiveMediaEnabled?: boolean;
   readonly providers: RuntimeProviders;
   readonly storageKey: Buffer;
   readonly fieldKey: Buffer;
@@ -36,11 +47,32 @@ export interface ProcessorDeps {
   readonly now?: () => Date;
 }
 
+function createSemaphore(limit: number): <T>(work: () => Promise<T>) => Promise<T> {
+  const max = Math.max(1, limit);
+  let active = 0;
+  const queue: Array<() => void> = [];
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (active >= max) {
+      await new Promise<void>((resolve) => { queue.push(resolve); });
+    }
+    active += 1;
+    try {
+      return await work();
+    } finally {
+      active -= 1;
+      queue.shift()?.();
+    }
+  };
+}
+
 export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
   const clock = deps.now ?? (() => new Date());
+  const withScanSlot = createSemaphore(deps.scanConcurrency ?? 1);
+  const withOcrSlot = createSemaphore(deps.ocrConcurrency ?? 3);
 
   const runDispatch = async (): Promise<void> => {
     await dispatchOutbox(deps.pool, deps.providers.whatsapp, {
+      livePilotWaAllowlist: deps.livePilotWaAllowlist ?? '',
       fieldKey: deps.fieldKey,
       approvedTemplates: deps.approvedTemplates,
       serviceWindowHours: deps.serviceWindowHours,
@@ -49,6 +81,14 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
   };
 
   return async (job) => {
+    // Allow only messaging; applies to recovered/prequeued and unknown future jobs.
+    // Nonretryable failure keeps the ledger honest instead of reporting fake success.
+    if (deps.liveMessagingOnly && job.kind !== 'dispatch') throw messagingOnlyDisabled();
+    if (deps.developerMediaOnly && !['ingest', 'dispatch'].includes(job.kind)) {
+      throw Object.assign(new Error('OPENWA_DEVELOPER_STAGING_ONLY'), {
+        code: 'OPENWA_DEVELOPER_STAGING_ONLY', retryable: false,
+      });
+    }
     const nowDate = clock();
     const nowIso = nowDate.toISOString();
 
@@ -58,10 +98,37 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
       return;
     }
 
+    // Re-read the originating contact's consent at execution time. A queued job
+    // is not permission to download or decrypt a document after withdrawal.
+    if (job.kind === 'ingest' || job.kind === 'extract') {
+      if (job.applicationId === null || job.documentId === null) return;
+      const source = await queryOne<{ contact_id: string; cipher_wa_address: string | null }>(deps.pool,
+        `SELECT i.contact_id, c.cipher_wa_address FROM documents d
+         JOIN inbound_messages i ON i.id=d.source_message_id
+         JOIN contacts c ON c.id=i.contact_id
+         WHERE d.id=$1 AND d.application_id=$2 AND i.application_id=$2`,
+        [job.documentId, job.applicationId]);
+      if (deps.livePilotWaAllowlist) {
+        let address = '';
+        try { address = source?.cipher_wa_address ? decryptField(source.cipher_wa_address, deps.fieldKey) : ''; } catch { /* fail closed */ }
+        if (!pilotRecipientAllowed(deps.livePilotWaAllowlist, address)) {
+          increment('jobs.live_pilot.blocked');
+          return;
+        }
+      }
+      if (source === null || !sensitiveIntakeAllowed({
+        featureEnabled: deps.sensitiveMediaEnabled ?? true,
+        privacyAcked: await privacyAcknowledged(deps.pool, job.applicationId),
+        consentValid: await hasValidSensitiveMediaConsent(deps.pool, {
+          applicationId: job.applicationId, contactId: source.contact_id,
+        }),
+      })) return;
+    }
+
     if (job.kind === 'ingest') {
       if (job.applicationId === null || job.documentId === null) return;
 
-      const diskPct = await diskUsagePercent(deps.tempStorageRoot).catch(() => 0);
+      const diskPct = await diskUsagePercent(deps.tempStorageRoot).catch(() => { throw new Error('STAGING_DISK_UNAVAILABLE'); });
       if (diskPct >= deps.diskHighWatermark) {
         increment('media.admission_paused');
         throw Object.assign(new Error('DISK_HIGH_WATERMARK'), { code: 'DISK_HIGH_WATERMARK', retryable: true });
@@ -80,7 +147,7 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
       if (!part?.cipher_media_id) return;
       const mediaId = decryptField(part.cipher_media_id, deps.fieldKey);
 
-      const staged = await stageMedia(
+      const staged = await withScanSlot(() => stageMedia(
         deps.pool,
         deps.providers.storage,
         deps.providers.media,
@@ -88,14 +155,15 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
         { maxBytes: deps.maxFileBytes, maxPages: deps.maxPages },
         {
           mediaId,
-          applicationId: job.applicationId,
-          documentId: job.documentId,
+          applicationId: job.applicationId!,
+          documentId: job.documentId!,
           now: nowIso,
           tempRetentionDays: deps.tempRetentionDays,
           ...(part.mime_type !== null ? { hintMimeType: part.mime_type } : {}),
         },
         deps.providers.scanner,
-      );
+        { root: deps.tempStorageRoot, limits: deps.stagingQuotas ?? defaultStagingQuotas },
+      ));
 
       if (!staged.ok) {
         increment('media.rejected');
@@ -139,7 +207,7 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
         || app.status === 'COMPLETE'
         || ((app.status === 'AWAITING_PASSPORT' || app.status === 'PASSPORT_RECOVERY') && doc?.category === 'PASSPORT')
       );
-      if (canExtractNow) {
+      if (canExtractNow && !deps.developerMediaOnly) {
         await withTransaction(deps.pool, (client) => enqueueJob(client, {
           id: `job:extract:${job.documentId}`,
           idempotencyKey: `extract:${job.documentId}:v1`,
@@ -164,21 +232,22 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
       );
       if (!doc || !part?.staging_key) return;
 
-      const extracted = await runExtraction({
+      const extracted = await withOcrSlot(() => runExtraction({
         pool: deps.pool,
         storage: deps.providers.storage,
         storageKey: deps.storageKey,
         fieldKey: deps.fieldKey,
+        quota: { root: deps.tempStorageRoot, limits: deps.stagingQuotas ?? defaultStagingQuotas },
         ocr: deps.providers.ocr,
         ai: deps.providers.ai,
         now: nowIso,
       }, {
-        applicationId: job.applicationId,
-        documentId: job.documentId,
-        stagingKey: part.staging_key,
+        applicationId: job.applicationId!,
+        documentId: job.documentId!,
+        stagingKey: part.staging_key!,
         documentType: doc.category,
         ...(part.mime_type !== null ? { mimeType: part.mime_type } : {}),
-      });
+      }));
 
       if (!extracted.ok) {
         increment('jobs.extract.blocked');
@@ -251,6 +320,7 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
       }
 
       const result = await runSyncJob({
+        ...(deps.providers.ownerSheets ? { ownerSheets: deps.providers.ownerSheets } : {}),
         pool: deps.pool,
         storage: deps.providers.storage,
         storageKey: deps.storageKey,

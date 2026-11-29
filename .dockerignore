@@ -1,0 +1,12 @@
+# Allowlist build inputs: runtime credentials/data must never enter build context.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!src/
+!src/**
+!migrations/
+!migrations/**
+!Dockerfile
+!.dockerignore

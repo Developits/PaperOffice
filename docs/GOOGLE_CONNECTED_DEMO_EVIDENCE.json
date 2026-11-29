@@ -1,0 +1,110 @@
+{
+  "completedAt": "2026-11-27T08:07:30.621Z",
+  "OCR": "SYNTHETIC_FIXTURE_NOT_RECORDED_REAL_RESPONSE",
+  "extraction": "PRODUCTION_VERTEX_ADAPTER_SYNTHETIC_ALL_MISSING_RESPONSE_STUDENT_CORRECTIONS",
+  "vertexRequests": 4,
+  "recordedRealOcrReplay": false,
+  "whatsapp": "RECORDED_NOT_TRANSMITTED",
+  "paidTransmissions": 0,
+  "realApplicationHandlers": true,
+  "realJobDispatcherProcessor": true,
+  "realGoogleDriveSheets": true,
+  "destinations": [
+    {
+      "owner": "Own",
+      "applicationId": "app:97283c0a-faa0-4546-86a4-7f8b21d59803",
+      "studentUuid": "student:db714dc4-513c-4b08-9b17-646e5d2c711e",
+      "row": 2,
+      "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/154U48uNhk25oqp5xDQztu1jIDwbFZTaGFArzjyC-YVI/edit#gid=1283056196&range=A2",
+      "rootUrl": "https://drive.google.com/drive/folders/1q7C79rNxNR-I1hTHzzLFbkCgOkAirqzH",
+      "folderUrl": "https://drive.google.com/drive/folders/1PsZmZkGV4WtFqpQItgV7gYfuOtsx_Y0D",
+      "firstDocumentSaved": "https://drive.google.com/file/d/1cn96md7K7iqBd5JyGCII5N5VN0W0aRmZ/view",
+      "secondDocumentSaved": "https://drive.google.com/file/d/1FqUvGsQQAJGcBHWrPHRv6JMiivN86mfK/view",
+      "files": [
+        {
+          "parents": [
+            "1PsZmZkGV4WtFqpQItgV7gYfuOtsx_Y0D"
+          ],
+          "size": "653",
+          "id": "1FqUvGsQQAJGcBHWrPHRv6JMiivN86mfK",
+          "name": "CONNECTED SYNTHETIC AI Own - HSC Certificate.pdf"
+        },
+        {
+          "parents": [
+            "1PsZmZkGV4WtFqpQItgV7gYfuOtsx_Y0D"
+          ],
+          "size": "653",
+          "id": "1cn96md7K7iqBd5JyGCII5N5VN0W0aRmZ",
+          "name": "CONNECTED SYNTHETIC AI Own - Passport.pdf"
+        }
+      ],
+      "rowValues": {
+        "Student UUID": "student:db714dc4-513c-4b08-9b17-646e5d2c711e",
+        "Profile Revision": "1",
+        "Student ID (passport number)": "DEMOOWN0002",
+        "Passport Issuing Country": "BGD",
+        "Owner": "Own",
+        "Current Country": "ITA",
+        "Degree Type": "MASTER",
+        "Visa Type": "ITALY_FAMILY",
+        "Full Name": "CONNECTED SYNTHETIC AI Own",
+        "Nationality": "BGD",
+        "Drive Folder URL": "https://drive.google.com/drive/folders/1PsZmZkGV4WtFqpQItgV7gYfuOtsx_Y0D",
+        "Passport URL": "https://drive.google.com/file/d/1cn96md7K7iqBd5JyGCII5N5VN0W0aRmZ/view",
+        "HSC Certificate URL": "https://drive.google.com/file/d/1FqUvGsQQAJGcBHWrPHRv6JMiivN86mfK/view",
+        "Last Sync UTC": "2026-11-27T08:07:06.678Z"
+      }
+    },
+    {
+      "owner": "Mukter",
+      "applicationId": "app:d4866117-7121-488f-92a9-b2451f65ed40",
+      "studentUuid": "student:f71e0a53-d81a-4265-883c-2e05a3002e5e",
+      "row": 2,
+      "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1JD1MbyQXA15lgq7S21G3dFu2YZHo494WOOlZwt_AhB8/edit#gid=583810877&range=A2",
+      "rootUrl": "https://drive.google.com/drive/folders/1Yc2DE-0nlNxDaEFNIFpOruny3s_Lj1x4",
+      "folderUrl": "https://drive.google.com/drive/folders/1oGm5PyxllE3lNJboXNa4ySB8Honeh13U",
+      "firstDocumentSaved": "https://drive.google.com/file/d/1nhdq8Bz1pV_khuhblpFAwIZhWxEicOY7/view",
+      "secondDocumentSaved": "https://drive.google.com/file/d/1zMM8rPm9wv-eOnkfs_BZWhnsxywgO4m4/view",
+      "files": [
+        {
+          "parents": [
+            "1oGm5PyxllE3lNJboXNa4ySB8Honeh13U"
+          ],
+          "size": "653",
+          "id": "1zMM8rPm9wv-eOnkfs_BZWhnsxywgO4m4",
+          "name": "CONNECTED SYNTHETIC AI Mukter - HSC Certificate.pdf"
+        },
+        {
+          "parents": [
+            "1oGm5PyxllE3lNJboXNa4ySB8Honeh13U"
+          ],
+          "size": "653",
+          "id": "1nhdq8Bz1pV_khuhblpFAwIZhWxEicOY7",
+          "name": "CONNECTED SYNTHETIC AI Mukter - Passport.pdf"
+        }
+      ],
+      "rowValues": {
+        "Student UUID": "student:f71e0a53-d81a-4265-883c-2e05a3002e5e",
+        "Profile Revision": "1",
+        "Student ID (passport number)": "DEMOMUKTER0002",
+        "Passport Issuing Country": "BGD",
+        "Owner": "Mukter",
+        "Current Country": "ITA",
+        "Degree Type": "MASTER",
+        "Visa Type": "ITALY_FAMILY",
+        "Full Name": "CONNECTED SYNTHETIC AI Mukter",
+        "Nationality": "BGD",
+        "Drive Folder URL": "https://drive.google.com/drive/folders/1oGm5PyxllE3lNJboXNa4ySB8Honeh13U",
+        "Passport URL": "https://drive.google.com/file/d/1nhdq8Bz1pV_khuhblpFAwIZhWxEicOY7/view",
+        "HSC Certificate URL": "https://drive.google.com/file/d/1zMM8rPm9wv-eOnkfs_BZWhnsxywgO4m4/view",
+        "Last Sync UTC": "2026-11-27T08:07:06.678Z"
+      }
+    }
+  ],
+  "syncStates": [
+    {
+      "state": "SUCCEEDED",
+      "count": 4
+    }
+  ]
+}

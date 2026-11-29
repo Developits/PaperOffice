@@ -1,0 +1,8 @@
+{
+  "candidates": [{
+    "finishReason": "STOP",
+    "content": { "parts": [{ "text": "{\"schema_version\":\"extract:v1\",\"document_type\":\"PASSPORT\",\"warnings\":[\"EXPLICIT_SYNTHETIC_ALL_MISSING_NOT_A_PROVIDER_CAPTURE\"],\"fields\":{\"full_name\":{\"raw\":null,\"value\":null,\"status\":\"not_found\",\"page\":null,\"evidence\":null},\"passport_number\":{\"raw\":null,\"value\":null,\"status\":\"not_found\",\"page\":null,\"evidence\":null},\"nationality\":{\"raw\":null,\"value\":null,\"status\":\"not_found\",\"page\":null,\"evidence\":null}}}" }] }
+  }],
+  "usageMetadata": { "promptTokenCount": 200, "candidatesTokenCount": 100, "thoughtsTokenCount": 0 },
+  "syntheticEvidence": "Hand-authored offline HTTP fixture. Not recovered live OCR or Vertex evidence."
+}

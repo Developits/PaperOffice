@@ -1,0 +1,139 @@
+{
+  "run": "po-worker-intake-d009f86627",
+  "pilotTouched": false,
+  "actualWorkerEntrypoint": [
+    "node",
+    "dist/worker.js"
+  ],
+  "cases": [
+    {
+      "fixture": "download-header.pdf",
+      "transportReason": null,
+      "mediaClosed": true,
+      "sentBytes": 0,
+      "expected": "QUARANTINED",
+      "job_state": "SUCCEEDED",
+      "attempt_count": 1,
+      "last_error_code": null,
+      "state": "QUARANTINED",
+      "scan_status": "QUARANTINED",
+      "staging_key": null,
+      "gets": 2,
+      "unexpectedCalls": 0,
+      "noExtractionOrSync": true,
+      "stagingObjectDelta": 0,
+      "encryptedRoundtrip": false,
+      "forbidden": {
+        "extractions": 0,
+        "sync_jobs": 0,
+        "sheet_rows": 0,
+        "drive_folders": 0
+      },
+      "elapsedSeconds": 2.242652013999759
+    },
+    {
+      "fixture": "download-chunked.pdf",
+      "transportReason": null,
+      "mediaClosed": true,
+      "sentBytes": 1114112,
+      "expected": "QUARANTINED",
+      "job_state": "SUCCEEDED",
+      "attempt_count": 1,
+      "last_error_code": null,
+      "state": "QUARANTINED",
+      "scan_status": "QUARANTINED",
+      "staging_key": null,
+      "gets": 2,
+      "unexpectedCalls": 0,
+      "noExtractionOrSync": true,
+      "stagingObjectDelta": 0,
+      "encryptedRoundtrip": false,
+      "forbidden": {
+        "extractions": 0,
+        "sync_jobs": 0,
+        "sheet_rows": 0,
+        "drive_folders": 0
+      },
+      "elapsedSeconds": 2.013577845005784
+    },
+    {
+      "fixture": "download-gzip.pdf",
+      "transportReason": null,
+      "mediaClosed": true,
+      "sentBytes": 1059,
+      "expected": "QUARANTINED",
+      "job_state": "SUCCEEDED",
+      "attempt_count": 1,
+      "last_error_code": null,
+      "state": "QUARANTINED",
+      "scan_status": "QUARANTINED",
+      "staging_key": null,
+      "gets": 2,
+      "unexpectedCalls": 0,
+      "noExtractionOrSync": true,
+      "stagingObjectDelta": 0,
+      "encryptedRoundtrip": false,
+      "forbidden": {
+        "extractions": 0,
+        "sync_jobs": 0,
+        "sheet_rows": 0,
+        "drive_folders": 0
+      },
+      "elapsedSeconds": 1.9226037960033864
+    },
+    {
+      "fixture": "download-stalled.pdf",
+      "transportReason": null,
+      "mediaClosed": true,
+      "sentBytes": 0,
+      "expected": "RETRY",
+      "job_state": "RETRY",
+      "attempt_count": 1,
+      "last_error_code": "TIMEOUT",
+      "state": "RECEIVED",
+      "scan_status": "PENDING",
+      "staging_key": null,
+      "gets": 2,
+      "unexpectedCalls": 0,
+      "noExtractionOrSync": true,
+      "stagingObjectDelta": 0,
+      "encryptedRoundtrip": false,
+      "forbidden": {
+        "extractions": 0,
+        "sync_jobs": 0,
+        "sheet_rows": 0,
+        "drive_folders": 0
+      },
+      "elapsedSeconds": 32.16494501300622
+    }
+  ],
+  "containers": [
+    {
+      "name": "po-worker-intake-d009f86627-worker",
+      "image": "sha256:1a5af8e565762227cc91749c2b89c9f3956b79ce53b81aa40d3fe9a76e44877e",
+      "command": [
+        "node",
+        "dist/worker.js"
+      ],
+      "networkMode": "container:b21fd6f833285120f758dc3b27c6e5f51b792ad2d43882d1642b3a11871308a4",
+      "memoryBytes": 402653184,
+      "readOnlyRootfs": true
+    },
+    {
+      "name": "po-worker-intake-d009f86627-db",
+      "image": "sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73",
+      "command": [
+        "postgres"
+      ],
+      "networkMode": "none",
+      "memoryBytes": 268435456,
+      "readOnlyRootfs": true
+    }
+  ],
+  "availableKiBBefore": 1357792,
+  "workerIdentity": "uid=999(app) gid=999(app) groups=999(app)",
+  "status": "passed",
+  "scope": "download-admission-only; native validator deliberately absent; no staging success claimed",
+  "cleanupVerified": true,
+  "pilotIdsAndStartTimesUnchanged": true
+}

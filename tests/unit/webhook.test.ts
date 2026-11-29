@@ -32,6 +32,11 @@ function payload(overrides: Record<string, unknown> = {}): unknown {
 }
 
 describe('webhook signature verification', () => {
+  it.each(['', '   ', 'replace_me', ' replace_me '])('rejects unconfigured secret %j even with its matching HMAC', (invalidSecret) => {
+    const body = Buffer.from('{}');
+    const signature = `sha256=${createHmac('sha256', invalidSecret).update(body).digest('hex')}`;
+    expect(verifyWebhookSignature(body, signature, invalidSecret)).toBe(false);
+  });
   it('accepts a correct HMAC over the exact raw bytes', () => {
     const body = JSON.stringify(payload());
     expect(verifyWebhookSignature(Buffer.from(body), signed(body), secret)).toBe(true);

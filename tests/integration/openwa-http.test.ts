@@ -148,7 +148,7 @@ describe('POST /webhooks/openwa end-to-end HTTP + PostgreSQL + worker flow', () 
       return app.request('/webhooks/openwa', { method: 'POST', ...signedPayload });
     };
 
-    for (const [index, text] of ['START', 'PRIVACY_ACK', 'BACHELOR', 'NO', 'BGD'].entries()) {
+    for (const [index, text] of ['START', 'PRIVACY_ACK', 'CONSENT_SENSITIVE', 'BACHELOR', 'NO', 'BGD'].entries()) {
       const response = await post(message(`openwa-t-${index}`, text));
       expect(response.status).toBe(200);
     }
@@ -187,6 +187,7 @@ describe('POST /webhooks/openwa end-to-end HTTP + PostgreSQL + worker flow', () 
       baseUrl,
       apiKey: 'test-api-key',
       sessionId: SESSION,
+      protocol: 'session-api',
     });
     const processor = createDomainJobProcessor({
       pool,

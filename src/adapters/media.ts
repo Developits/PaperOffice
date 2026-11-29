@@ -12,7 +12,7 @@ export interface MediaResolution {
 
 export interface MediaProvider {
   resolve(mediaId: string): Promise<MediaResolution>;
-  download(resolution: MediaResolution): Promise<MediaAsset>;
+  download(resolution: MediaResolution, limits?: { readonly maxBytes: number }): Promise<MediaAsset>;
 }
 
 const PROVIDER_HOST = 'graph.facebook.com';

@@ -9,6 +9,7 @@ import { dispatchOutbox, recoverStaleSendingOutbox } from './jobs/outbox.js';
 import { runBatchAndDeferralSweep } from './jobs/batch.js';
 import { runReminderSweep } from './jobs/reminders.js';
 import { runRetentionSweep } from './jobs/retention.js';
+import { reconcileStaging } from './repositories/staging-quota.js';
 
 try { process.loadEnvFile('.env'); } catch { /* environment supplied externally */ }
 
@@ -16,14 +17,19 @@ const config = loadConfig();
 const boss = await startBoss(config);
 const pool = createPool(config.DATABASE_URL, 3);
 const fieldKey = await loadKeyFile(config.FIELD_ENCRYPTION_KEY_FILE, config.ENVIRONMENT);
-const providers = await buildRuntimeProviders(config);
+const providers = await buildRuntimeProviders(config, pool);
 const approvedTemplates = parseCsv(config.APPROVED_TEMPLATES);
 
 // Triggers are in-memory; every checkpoint, slot and due time is durable in PostgreSQL.
 const timers: NodeJS.Timeout[] = [];
 function every(ms: number, name: string, work: () => Promise<unknown>): void {
+  let inFlight = false;
   const timer = setInterval(() => {
-    void work().catch((error) => console.error(`${name} failed: ${redactError(error)}`));
+    if (inFlight) return;
+    inFlight = true;
+    void work()
+      .catch((error) => console.error(`${name} failed: ${redactError(error)}`))
+      .finally(() => { inFlight = false; });
   }, ms);
   timer.unref();
   timers.push(timer);
@@ -35,6 +41,7 @@ every(5_000, 'recovery', async () => {
 });
 
 every(5_000, 'outbox', () => dispatchOutbox(pool, providers.whatsapp, {
+  livePilotWaAllowlist: config.LIVE_PILOT_WA_ALLOWLIST,
   fieldKey,
   approvedTemplates,
   serviceWindowHours: config.SERVICE_WINDOW_HOURS,
@@ -55,6 +62,8 @@ every(60_000, 'reminders', () => runReminderSweep(pool, {
   intervalHours: config.REMINDER_INTERVAL_HOURS,
   approvedTemplates,
 }));
+
+every(60_000, 'staging-quota', () => reconcileStaging(pool, providers.storage));
 
 every(300_000, 'retention', () => runRetentionSweep(pool, providers.storage, {
   now: new Date(),

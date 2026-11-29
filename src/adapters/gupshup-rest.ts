@@ -125,7 +125,7 @@ export class GupshupWhatsappGateway implements WhatsAppGateway, MediaProvider {
     };
   }
 
-  async download(resolution: MediaResolution): Promise<MediaAsset> {
+  async download(resolution: MediaResolution, limits?: { readonly maxBytes: number }): Promise<MediaAsset> {
     this.assertAllowedUrl(resolution.url);
     const result = await requestBytesWithMeta({
       url: resolution.url,
@@ -133,6 +133,7 @@ export class GupshupWhatsappGateway implements WhatsAppGateway, MediaProvider {
       timeoutMs: this.config.timeoutMs ?? 30_000,
     }, {
       ...this.options,
+      maxBytes: limits?.maxBytes ?? 15 * 1024 * 1024,
       allowedRedirectHosts: this.config.allowedMediaHosts,
     });
     return {

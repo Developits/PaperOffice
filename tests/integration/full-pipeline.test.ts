@@ -1,4 +1,7 @@
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { VertexAiRest } from '../../src/adapters/vertex-ai-rest.js';
+import { FinancialGuard } from '../../src/security/financial-guard.js';
+import { syntheticQuote } from '../helpers/financial.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -135,6 +138,7 @@ describe('full wired runtime pipeline (webhook -> worker -> admin -> sync -> bat
     expect(start.kind).toBe('PRIVACY_NOTICE');
     const appId = start.applicationId!;
     await handleInboundMessage(pool, ctx, textMsg('m2', studentWa, 'PRIVACY_ACK'));
+    await handleInboundMessage(pool, ctx, textMsg('m2-consent', studentWa, 'CONSENT_SENSITIVE'));
     await handleInboundMessage(pool, ctx, textMsg('m3', studentWa, 'MASTER'));
     await handleInboundMessage(pool, ctx, textMsg('m4', studentWa, 'YES'));
     const checklist = await handleInboundMessage(pool, ctx, textMsg('m5', studentWa, 'FAMILY'));
@@ -166,6 +170,7 @@ describe('full wired runtime pipeline (webhook -> worker -> admin -> sync -> bat
     // Extract opened a review confirmation and sent masked preview in English
     const reviewMsg = whatsapp.sent.find((m) => m.kind === 'REVIEW_PREVIEW');
     expect(reviewMsg).toBeDefined();
+    expect(reviewMsg?.text).toContain('MRZ_UNAVAILABLE');
     expect(reviewMsg?.text).not.toContain('A0098765');
     expect(reviewMsg?.text).toContain('••••8765');
     const codeMatch = /CONFIRM (\S+)/.exec(reviewMsg!.text);
@@ -178,6 +183,7 @@ describe('full wired runtime pipeline (webhook -> worker -> admin -> sync -> bat
     expect(editRes.kind).toBe('REVIEW_EDITED');
     await drainQueuedJobs();
     const editedMsg = whatsapp.sent.filter((m) => m.kind === 'REVIEW_PREVIEW').at(-1)!;
+    expect(editedMsg.text).toContain('MRZ_UNAVAILABLE');
     const editedCode = /CONFIRM (\S+)/.exec(editedMsg.text)![1]!;
     expect(editedCode).not.toBe(codeMatch![1]);
 
@@ -275,12 +281,56 @@ describe('full wired runtime pipeline (webhook -> worker -> admin -> sync -> bat
     expect(savedAfterRev.rows.map((r) => r.category)).toEqual(['HSC_CERT', 'PASSPORT']);
   });
 
+  it('keeps missing passport review editable after an invalid confirmation, without creating owner or sync records', async () => {
+    const ctx = inboundCtx();
+    const send = (id: string, text: string) => handleInboundMessage(pool, ctx, textMsg(id, studentWa, text));
+    const start = await send('missing-start', 'START');
+    for (const command of ['PRIVACY_ACK', 'CONSENT_SENSITIVE', 'MASTER', 'YES', 'FAMILY']) await send(`missing-${command}`, command);
+    const fixture = await readFile('tests/fixtures/synthetic-all-missing-vertex.json', 'utf8');
+    const scope = 'https://synthetic.invalid/v1/projects/synthetic/locations/eu/publishers/google/models/gemini-3.1-flash-lite:generateContent';
+    let transmissions = 0;
+    providers = { ...providers, ai: new VertexAiRest({ baseUrl: 'https://synthetic.invalid', projectId: 'synthetic', location: 'eu', modelId: 'gemini-3.1-flash-lite', maxOutputTokens: 4096,
+      tokens: { getToken: async () => 'SYNTHETIC_OFFLINE_TOKEN' }, financialGuard: new FinancialGuard(pool, [{ ...syntheticQuote(scope, 1), maxOutputTokens: 4096 }]),
+    }, { retries: 0, fetchImpl: async () => { transmissions++; return new Response(fixture); },
+      captureResponse: async response => { await providers.storage.put('evidence/synthetic-all-missing-vertex.json', Buffer.from(JSON.stringify(response)), key); },
+    }) };
+    media.assets.set('missing-passport', { mimeType: 'application/pdf', bytes: syntheticOcrPdf([{ page: 1, text: 'No identity facts' }]) });
+    await handleInboundMessage(pool, ctx, docMsg('missing-media', studentWa, 'missing-passport'));
+    await drainQueuedJobs();
+    const review = (await pool.query("SELECT id,token_hmac FROM confirmations WHERE application_id=$1 AND status='OPEN'", [start.applicationId])).rows[0];
+    expect(review).toBeDefined();
+    expect((await providers.storage.listKeys()).some(p => p === 'evidence/synthetic-all-missing-vertex.json')).toBe(true);
+    expect(transmissions).toBe(1);
+    const captured = JSON.parse((await providers.storage.read('evidence/synthetic-all-missing-vertex.json', key)).toString());
+    expect(captured.body).toBe(fixture);
+    const preview = whatsapp.sent.find(m => m.kind === 'REVIEW_PREVIEW');
+    expect(preview?.text).toContain('EXPLICIT_SYNTHETIC_ALL_MISSING_NOT_A_PROVIDER_CAPTURE');
+    expect(drive.files.size).toBe(0);
+    expect(sheets.rows.size).toBe(0);
+    const confirmation = await send('missing-confirm', `CONFIRM ${review.token_hmac}`);
+    expect(confirmation.kind).not.toBe('REVIEW_CONFIRMED');
+    expect((await pool.query('SELECT status FROM confirmations WHERE id=$1', [review.id])).rows[0].status).toBe('OPEN');
+    expect((await pool.query('SELECT count(*)::int AS n FROM owner_assignment_requests')).rows[0].n).toBe(0);
+    expect((await pool.query('SELECT count(*)::int AS n FROM sync_jobs')).rows[0].n).toBe(0);
+    const edited = await send('missing-edit', `EDIT ${review.token_hmac} full_name=Synthetic Corrected;passport_number=DEMO0003;nationality=ZZZ;issuing_country=BGD`);
+    expect(edited.kind).toBe('REVIEW_EDITED');
+    const invalid = (await pool.query("SELECT token_hmac FROM confirmations WHERE application_id=$1 AND status='OPEN'", [start.applicationId])).rows[0];
+    expect((await send('invalid-nationality', `CONFIRM ${invalid.token_hmac}`)).kind).toBe('POLICY_BLOCKED');
+    expect((await send('correct-nationality', `EDIT ${invalid.token_hmac} nationality=BGD`)).kind).toBe('REVIEW_EDITED');
+    const fresh = (await pool.query("SELECT token_hmac FROM confirmations WHERE application_id=$1 AND status='OPEN'", [start.applicationId])).rows[0];
+    expect(fresh.token_hmac).not.toBe(review.token_hmac);
+    expect((await send('missing-stale', `CONFIRM ${review.token_hmac}`)).kind).not.toBe('REVIEW_CONFIRMED');
+    expect((await send('missing-corrected-confirm', `CONFIRM ${fresh.token_hmac}`)).kind).toBe('REVIEW_CONFIRMED');
+    expect((await getApplication(pool, start.applicationId!))?.status).toBe('AWAITING_OWNER_APPROVAL');
+  });
+
   it('routes duplicate passport from a second phone number to silent staff review and reissues expired admin tokens', async () => {
     const ctx = inboundCtx();
 
     // First student confirms passport P0001234
     const s1 = await handleInboundMessage(pool, ctx, textMsg('d1', '8801700002221', 'START'));
     await handleInboundMessage(pool, ctx, textMsg('d2', '8801700002221', 'PRIVACY_ACK'));
+    await handleInboundMessage(pool, ctx, textMsg('d2-consent', '8801700002221', 'CONSENT_SENSITIVE'));
     await handleInboundMessage(pool, ctx, textMsg('d3', '8801700002221', 'BACHELOR'));
     await handleInboundMessage(pool, ctx, textMsg('d4', '8801700002221', 'NO'));
     await handleInboundMessage(pool, ctx, textMsg('d5', '8801700002221', 'BGD'));
@@ -303,6 +353,7 @@ describe('full wired runtime pipeline (webhook -> worker -> admin -> sync -> bat
     // Second phone number tries the SAME passport (different case, preserved leading zeros) -> silent pause!
     const s2 = await handleInboundMessage(pool, ctx, textMsg('d8', '8801700002222', 'START'));
     await handleInboundMessage(pool, ctx, textMsg('d9', '8801700002222', 'PRIVACY_ACK'));
+    await handleInboundMessage(pool, ctx, textMsg('d9-consent', '8801700002222', 'CONSENT_SENSITIVE'));
     await handleInboundMessage(pool, ctx, textMsg('d10', '8801700002222', 'BACHELOR'));
     await handleInboundMessage(pool, ctx, textMsg('d11', '8801700002222', 'NO'));
     await handleInboundMessage(pool, ctx, textMsg('d12', '8801700002222', 'BGD'));

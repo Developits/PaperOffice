@@ -52,6 +52,8 @@ describe('inbound message handling', () => {
 
   it('stages media while gated without enqueuing a student reply', async () => {
     const first = await handleInboundMessage(pool, ctx, message({ messageId: 'm4' }));
+    await handleInboundMessage(pool, ctx, message({ messageId: 'm4-privacy', text: 'PRIVACY_ACK' }));
+    await handleInboundMessage(pool, ctx, message({ messageId: 'm4-consent', text: 'CONSENT_SENSITIVE' }));
     await pool.query(
       `UPDATE applications SET status='AWAITING_OWNER_APPROVAL' WHERE id=$1`, [first.applicationId],
     );

@@ -24,23 +24,52 @@ export async function publishRef(boss: PgBoss, ref: JobRef): Promise<void> {
 export async function recoverDueJobs(
   pool: Pool,
   boss: PgBoss,
-  options: { readonly limit?: number; readonly republishAfterSeconds?: number } = {},
+  options: { readonly limit?: number; readonly republishAfterSeconds?: number; readonly maxAttempts?: number } = {},
 ): Promise<number> {
   const limit = options.limit ?? 50;
-  const due = await pool.query<{
-    id: string; application_id: string | null; document_id: string | null; kind: string;
-  }>(
-    `SELECT id, application_id, document_id, kind FROM jobs
-     WHERE state IN ('QUEUED','RETRY')
-       AND (next_attempt_at IS NULL OR next_attempt_at <= now())
-       AND (published_at IS NULL OR published_at < now() - ($2::integer * interval '1 second'))
-     ORDER BY created_at, id
-     LIMIT $1
-     FOR UPDATE SKIP LOCKED`,
-    [limit, options.republishAfterSeconds ?? 30],
+  const republishAfterSeconds = options.republishAfterSeconds ?? 30;
+  const maxAttempts = options.maxAttempts ?? 5;
+
+  // Mark expired RUNNING or due RETRY jobs that exhausted attempts as DEAD so nothing is silently stranded.
+  await pool.query(
+    `UPDATE jobs SET state='DEAD', lease_token=NULL, lease_until=NULL,
+       last_error_code=COALESCE(last_error_code, 'MAX_ATTEMPTS_EXHAUSTED'), updated_at=now()
+     WHERE attempt_count >= $1
+       AND ((state='RUNNING' AND lease_until <= now())
+            OR (state='RETRY' AND (next_attempt_at IS NULL OR next_attempt_at <= now())))`,
+    [maxAttempts],
   );
+
+  const selected = await withTransaction(pool, async (client) => {
+    const due = await client.query<{
+      id: string; application_id: string | null; document_id: string | null; kind: string;
+    }>(
+      `SELECT id, application_id, document_id, kind FROM jobs
+       WHERE attempt_count < $3
+         AND (published_at IS NULL OR published_at < now() - ($2::integer * interval '1 second'))
+         AND (
+           (state IN ('QUEUED','RETRY')
+             AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
+           OR (state='RUNNING' AND lease_until <= now())
+         )
+       ORDER BY created_at, id
+       LIMIT $1
+       FOR UPDATE SKIP LOCKED`,
+      [limit, republishAfterSeconds, maxAttempts],
+    );
+    for (const row of due.rows) {
+      await client.query(
+        `UPDATE jobs SET published_at=now(),
+           lease_until=CASE WHEN state='RUNNING' THEN lease_until ELSE lease_until END
+         WHERE id=$1`,
+        [row.id],
+      );
+    }
+    return due.rows;
+  });
+
   let published = 0;
-  for (const row of due.rows) {
+  for (const row of selected) {
     const operation = (['ingest', 'extract', 'sync', 'dispatch', 'reconcile'].includes(row.kind)
       ? row.kind : 'reconcile') as JobRef['operation'];
     await publishRef(boss, {
@@ -49,7 +78,6 @@ export async function recoverDueJobs(
       documentId: row.document_id,
       operation,
     });
-    await pool.query('UPDATE jobs SET published_at=now() WHERE id=$1', [row.id]);
     published += 1;
   }
   return published;
@@ -98,8 +126,10 @@ export async function registerDomainWorker(
   boss: PgBoss,
   pool: Pool,
   processor: JobProcessor,
+  options: { readonly localConcurrency?: number } = {},
 ): Promise<void> {
-  await boss.work(DOMAIN_QUEUE, async (jobs) => {
+  const localConcurrency = Math.max(1, options.localConcurrency ?? 1);
+  await boss.work(DOMAIN_QUEUE, { batchSize: 1, localConcurrency }, async (jobs) => {
     for (const job of jobs) {
       await handleDomainJob(pool, job.data as JobRef, processor);
     }

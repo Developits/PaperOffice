@@ -1,0 +1,610 @@
+{
+  "startedAt": "2026-11-26T17:56:25.898785+00:00",
+  "commands": [
+    {
+      "label": "image-tools-build",
+      "command": [
+        "python3",
+        "deploy/native-scanner/build-image-tools.py"
+      ],
+      "exitCode": 0,
+      "log": "/home/ubuntu/.hermes/cache/scratch/po-step-two-image-tools-build.log"
+    },
+    {
+      "label": "worker-build",
+      "command": [
+        "python3",
+        "deploy/native-scanner/build-worker-local.py"
+      ],
+      "exitCode": 0,
+      "log": "/home/ubuntu/.hermes/cache/scratch/po-step-two-worker-build.log"
+    },
+    {
+      "label": "validator-build",
+      "command": [
+        "sudo",
+        "-n",
+        "docker",
+        "build",
+        "--network=none",
+        "--pull=false",
+        "-f",
+        "deploy/native-scanner/Dockerfile.validator",
+        "-t",
+        "paperoffice-validator:local",
+        "deploy/native-scanner"
+      ],
+      "exitCode": 0,
+      "log": "/home/ubuntu/.hermes/cache/scratch/po-step-two-validator-build.log"
+    },
+    {
+      "label": "source-checks",
+      "command": [
+        "python3",
+        "deploy/native-scanner/verify-checks.py"
+      ],
+      "exitCode": 0,
+      "log": "/home/ubuntu/.hermes/cache/scratch/po-step-two-source-checks.log",
+      "testSummaries": [
+        "184",
+        "88",
+        "2"
+      ],
+      "knownGupshupFixtureStderr": true
+    },
+    {
+      "label": "image-fixtures",
+      "command": [
+        "python3",
+        "deploy/native-scanner/verify-images.py"
+      ],
+      "exitCode": 0,
+      "log": "/home/ubuntu/.hermes/cache/scratch/po-step-two-image-fixtures.log"
+    },
+    {
+      "label": "worker-images",
+      "command": [
+        "python3",
+        "deploy/native-scanner/verify-worker.py",
+        "--images-only",
+        "--evidence",
+        "/home/ubuntu/.hermes/cache/scratch/po-step-two-worker-images.json"
+      ],
+      "exitCode": 0,
+      "log": "/home/ubuntu/.hermes/cache/scratch/po-step-two-worker-images.log"
+    },
+    {
+      "label": "worker-downloads",
+      "command": [
+        "python3",
+        "deploy/native-scanner/verify-worker.py",
+        "--downloads-only",
+        "--evidence",
+        "/home/ubuntu/.hermes/cache/scratch/po-step-two-worker-downloads.json"
+      ],
+      "exitCode": 0,
+      "log": "/home/ubuntu/.hermes/cache/scratch/po-step-two-worker-downloads.log"
+    },
+    {
+      "label": "full-native",
+      "command": [
+        "python3",
+        "deploy/native-scanner/verify-worker.py",
+        "--evidence",
+        "/home/ubuntu/.hermes/cache/scratch/po-step-two-worker-full.json"
+      ],
+      "exitCode": 1,
+      "log": "/home/ubuntu/.hermes/cache/scratch/po-step-two-full-native.log",
+      "status": "blocked-unchanged-memory-floor",
+      "requiredAvailableKiB": 1550000,
+      "availableKiBAfter": 1343016
+    }
+  ],
+  "steps": {
+    "imageFixtures": {
+      "status": "passed",
+      "cases": [
+        {
+          "fixture": "valid.png",
+          "mime": "image/png",
+          "exitCode": 0,
+          "expected": 0
+        },
+        {
+          "fixture": "valid.jpg",
+          "mime": "image/jpeg",
+          "exitCode": 0,
+          "expected": 0
+        },
+        {
+          "fixture": "malformed.png",
+          "mime": "image/png",
+          "exitCode": 1,
+          "expected": 1
+        },
+        {
+          "fixture": "huge.png",
+          "mime": "image/png",
+          "exitCode": 1,
+          "expected": 1
+        },
+        {
+          "fixture": "budget.png",
+          "mime": "image/png",
+          "exitCode": 1,
+          "expected": 1
+        },
+        {
+          "fixture": "truncated.jpg",
+          "mime": "image/jpeg",
+          "exitCode": 1,
+          "expected": 1
+        },
+        {
+          "fixture": "wrong.gif",
+          "mime": "image/gif",
+          "exitCode": 1,
+          "expected": 1
+        },
+        {
+          "fixture": "decoded-overflow.png",
+          "mime": "image/png",
+          "exitCode": 1,
+          "expected": 1
+        },
+        {
+          "fixture": "valid.png",
+          "mime": "image/jpeg",
+          "exitCode": 1,
+          "expected": 1
+        }
+      ],
+      "sandbox": {
+        "network": "none",
+        "memoryBytes": 268435456,
+        "cpu": 1,
+        "pids": 32,
+        "readOnly": true
+      }
+    },
+    "worker-images": {
+      "run": "po-worker-intake-224c26f11c",
+      "pilotTouched": false,
+      "actualWorkerEntrypoint": [
+        "node",
+        "dist/worker.js"
+      ],
+      "cases": [
+        {
+          "fixture": "valid.png",
+          "transportReason": null,
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "STAGED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "STAGED",
+          "scan_status": "PASSED",
+          "staging_key": "drafts/app:c66d2e8c-4279-4bfc-933a-7d3abd0622cb/doc:83d0974b-437d-4903-b1a0-b1ab47ec4b01/adfd2366-9925-4761-8c58-07c86cf1d99a/original.bin",
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 1,
+          "encryptedRoundtrip": true,
+          "quota": [
+            {
+              "state": "STORED",
+              "files": 1,
+              "bytes": "1048604"
+            }
+          ],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          }
+        },
+        {
+          "fixture": "valid.jpg",
+          "transportReason": null,
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "STAGED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "STAGED",
+          "scan_status": "PASSED",
+          "staging_key": "drafts/app:c66d2e8c-4279-4bfc-933a-7d3abd0622cb/doc:5275f4e8-f9ab-42c4-8dc8-08265b9f7e1a/ec76af7e-0978-4545-b7f1-b22b4188cc64/original.bin",
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 1,
+          "encryptedRoundtrip": true,
+          "quota": [
+            {
+              "state": "STORED",
+              "files": 2,
+              "bytes": "2097208"
+            }
+          ],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          }
+        },
+        {
+          "fixture": "huge.png",
+          "transportReason": "IMAGE_VALIDATION_FAILED",
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "QUARANTINED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "QUARANTINED",
+          "scan_status": "QUARANTINED",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [
+            {
+              "state": "STORED",
+              "files": 2,
+              "bytes": "2097208"
+            }
+          ],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          }
+        },
+        {
+          "fixture": "budget.png",
+          "transportReason": "IMAGE_VALIDATION_FAILED",
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "QUARANTINED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "QUARANTINED",
+          "scan_status": "QUARANTINED",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [
+            {
+              "state": "STORED",
+              "files": 2,
+              "bytes": "2097208"
+            }
+          ],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          }
+        },
+        {
+          "fixture": "malformed.png",
+          "transportReason": "IMAGE_VALIDATION_FAILED",
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "QUARANTINED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "QUARANTINED",
+          "scan_status": "QUARANTINED",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [
+            {
+              "state": "STORED",
+              "files": 2,
+              "bytes": "2097208"
+            }
+          ],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          }
+        },
+        {
+          "fixture": "truncated.jpg",
+          "transportReason": "IMAGE_VALIDATION_FAILED",
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "QUARANTINED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "QUARANTINED",
+          "scan_status": "QUARANTINED",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [
+            {
+              "state": "STORED",
+              "files": 2,
+              "bytes": "2097208"
+            }
+          ],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          }
+        },
+        {
+          "fixture": "decoded-overflow.png",
+          "transportReason": "IMAGE_VALIDATION_FAILED",
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "QUARANTINED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "QUARANTINED",
+          "scan_status": "QUARANTINED",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [
+            {
+              "state": "STORED",
+              "files": 2,
+              "bytes": "2097208"
+            }
+          ],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          }
+        },
+        {
+          "fixture": "quota.png",
+          "transportReason": null,
+          "mediaClosed": false,
+          "sentBytes": 0,
+          "expected": "RETRY",
+          "job_state": "RETRY",
+          "attempt_count": 1,
+          "last_error_code": "PROCESSING_ERROR",
+          "state": "RECEIVED",
+          "scan_status": "PENDING",
+          "staging_key": null,
+          "gets": 0,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [
+            {
+              "state": "STORED",
+              "files": 2,
+              "bytes": "2097208"
+            }
+          ],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          }
+        }
+      ],
+      "containers": [
+        {
+          "image": "sha256:5f7081df67a7c2f8a2b5fe9a5360920402deff79621fc5722f328f0f6b42712b",
+          "networkMode": "none",
+          "readOnly": true,
+          "memoryBytes": 268435456,
+          "noAppSecretsOrMounts": true
+        }
+      ],
+      "availableKiBBefore": 1329844,
+      "workerIdentity": "uid=999(app) gid=999(app) groups=999(app)",
+      "status": "passed",
+      "scope": "image-validation-only; AV /bin/true test fixture, no fresh ClamAV/signature acceptance",
+      "cleanupVerified": true,
+      "pilotIdsAndStartTimesUnchanged": true
+    },
+    "worker-downloads": {
+      "run": "po-worker-intake-772a5da7cf",
+      "pilotTouched": false,
+      "actualWorkerEntrypoint": [
+        "node",
+        "dist/worker.js"
+      ],
+      "cases": [
+        {
+          "fixture": "download-header.pdf",
+          "transportReason": null,
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "QUARANTINED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "QUARANTINED",
+          "scan_status": "QUARANTINED",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          },
+          "elapsedSeconds": 2.291421945003094
+        },
+        {
+          "fixture": "download-chunked.pdf",
+          "transportReason": null,
+          "mediaClosed": true,
+          "sentBytes": 1114112,
+          "expected": "QUARANTINED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "QUARANTINED",
+          "scan_status": "QUARANTINED",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          },
+          "elapsedSeconds": 2.084411010000622
+        },
+        {
+          "fixture": "download-gzip.pdf",
+          "transportReason": null,
+          "mediaClosed": true,
+          "sentBytes": 1059,
+          "expected": "QUARANTINED",
+          "job_state": "SUCCEEDED",
+          "attempt_count": 1,
+          "last_error_code": null,
+          "state": "QUARANTINED",
+          "scan_status": "QUARANTINED",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          },
+          "elapsedSeconds": 2.0515670589957153
+        },
+        {
+          "fixture": "download-stalled.pdf",
+          "transportReason": null,
+          "mediaClosed": true,
+          "sentBytes": 0,
+          "expected": "RETRY",
+          "job_state": "RETRY",
+          "attempt_count": 1,
+          "last_error_code": "TIMEOUT",
+          "state": "RECEIVED",
+          "scan_status": "PENDING",
+          "staging_key": null,
+          "gets": 2,
+          "unexpectedCalls": 0,
+          "noExtractionOrSync": true,
+          "stagingObjectDelta": 0,
+          "encryptedRoundtrip": false,
+          "quota": [],
+          "forbidden": {
+            "extractions": 0,
+            "sync_jobs": 0,
+            "sheet_rows": 0,
+            "drive_folders": 0
+          },
+          "elapsedSeconds": 31.94880612999259
+        }
+      ],
+      "containers": [
+        {
+          "name": "po-worker-intake-772a5da7cf-worker",
+          "image": "sha256:148dc5b6b9c43d246990200c2f3b2b10109f8de7d9ccdc37a4ffcca7999b09e8",
+          "command": [
+            "node",
+            "dist/worker.js"
+          ],
+          "networkMode": "container:8c28b4ee32fc4ab88c6183ed67f9ac565098178cf94265b8b7187421d71bc1df",
+          "memoryBytes": 402653184,
+          "readOnlyRootfs": true
+        },
+        {
+          "name": "po-worker-intake-772a5da7cf-db",
+          "image": "sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73",
+          "command": [
+            "postgres"
+          ],
+          "networkMode": "none",
+          "memoryBytes": 268435456,
+          "readOnlyRootfs": true
+        }
+      ],
+      "availableKiBBefore": 1339692,
+      "workerIdentity": "uid=999(app) gid=999(app) groups=999(app)",
+      "status": "passed",
+      "scope": "download-admission-only; native validator deliberately absent; no staging success claimed",
+      "cleanupVerified": true,
+      "pilotIdsAndStartTimesUnchanged": true
+    }
+  },
+  "pilotTouched": false,
+  "pilotRestrictionsReadback": [
+    {
+      "container": "paperoffice-pilot-scheduler",
+      "messagingOnly": true,
+      "sensitiveIntakeDisabled": true,
+      "developerAllowlistConfigured": true
+    },
+    {
+      "container": "paperoffice-pilot-worker",
+      "messagingOnly": true,
+      "sensitiveIntakeDisabled": true,
+      "developerAllowlistConfigured": true
+    },
+    {
+      "container": "paperoffice-pilot-api",
+      "messagingOnly": true,
+      "sensitiveIntakeDisabled": true,
+      "developerAllowlistConfigured": true
+    }
+  ],
+  "finishedAt": "2026-11-26T17:59:36.557149+00:00",
+  "status": "scoped-passed-full-native-blocked"
+}

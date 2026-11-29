@@ -26,7 +26,12 @@ export class SheetsRestAdapter implements SheetsPort {
   }
 
   private range(rangeSpec: string): string {
-    return `${encodeURIComponent(this.config.tab)}!${rangeSpec}`;
+    return `${encodeURIComponent(this.tabTitle)}!${rangeSpec}`;
+  }
+
+  private get tabTitle(): string {
+    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(this.config.tab)
+      ? this.config.tab : `'${this.config.tab.replace(/'/g, "''")}'`;
   }
 
   async validateHeaders(): Promise<void> {
@@ -68,7 +73,7 @@ export class SheetsRestAdapter implements SheetsPort {
       const col = headerColumnLetter(header, SHEET_HEADERS);
       if (col === null) throw new Error('HEADER_CONTRACT_MISMATCH');
       data.push({
-        range: `${this.config.tab}!${col}${rowNumber}`,
+        range: `${this.tabTitle}!${col}${rowNumber}`,
         values: [[value]],
       });
     }

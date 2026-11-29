@@ -136,7 +136,7 @@ describe('POST /webhooks/gupshup end-to-end HTTP + PostgreSQL + worker flow', ()
     const appsAfterProbe = await pool.query<{ count: string }>('SELECT count(*)::text AS count FROM applications');
     expect(appsAfterProbe.rows[0]?.count).toBe('0');
 
-    for (const [idx, text] of ['START', 'PRIVACY_ACK', 'BACHELOR', 'NO', 'BGD'].entries()) {
+    for (const [idx, text] of ['START', 'PRIVACY_ACK', 'CONSENT_SENSITIVE', 'BACHELOR', 'NO', 'BGD'].entries()) {
       const res = await postGs({
         app: 'PaperOffice', timestamp: 1718000000 + idx, version: 2, type: 'message',
         payload: { id: `gs-t-${idx}`, source: '8801711112222', type: 'text', payload: { text } },

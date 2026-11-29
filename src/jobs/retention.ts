@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { StagingStorage } from '../adapters/storage.js';
 import { withTransaction } from '../repositories/db.js';
+import { reconcileStaging } from '../repositories/staging-quota.js';
 import { hmacToken } from '../security/hmac.js';
 import { encryptField } from '../security/encryption.js';
 
@@ -33,9 +34,8 @@ export async function runRetentionSweep(
     ...(config.tokenKey !== undefined && config.fieldKey !== undefined ? { reissuedAdminRequests: 0 } : {}),
   };
   const nowIso = config.now.toISOString();
-  const expiryCutoff = new Date(config.now.getTime() - config.tempRetentionDays * 86_400_000);
 
-  // 1. Expire abandoned temporary originals (never deleting saved progress or unresolved syncs).
+  // 1. Expire abandoned temporary originals (temporary_expires_at is already set to created_at + tempRetentionDays).
   const abandoned = await pool.query<{
     part_id: string; document_id: string; application_id: string; staging_key: string; category: string | null;
   }>(
@@ -48,7 +48,7 @@ export async function runRetentionSweep(
        AND NOT EXISTS (
          SELECT 1 FROM sync_jobs sj
          WHERE sj.document_id=d.id AND sj.state IN ('QUEUED','RUNNING','RETRY','SENDING')
-       )`, [expiryCutoff],
+       )`, [config.now],
   );
   for (const row of abandoned.rows) {
     await storage.delete(row.staging_key);
@@ -83,6 +83,19 @@ export async function runRetentionSweep(
     await storage.delete(row.staging_key);
     await pool.query('UPDATE document_parts SET staging_key=NULL WHERE id=$1', [row.part_id]);
     outcome.postSyncDeleted += 1;
+  }
+
+  // Derivative ciphertext follows the original's expiry/saved receipt lifetime.
+  // Unlink before clearing references; repeat deletion is idempotent after a crash.
+  const derivatives = await pool.query<{ id: string; ocr_staging_key: string | null; result_staging_key: string | null }>(
+    `SELECT e.id,e.ocr_staging_key,e.result_staging_key FROM extractions e JOIN documents d ON d.id=e.document_id
+     WHERE (e.ocr_staging_key IS NOT NULL OR e.result_staging_key IS NOT NULL)
+       AND (d.state IN ('EXPIRED','NEEDS_REUPLOAD') OR (d.state='SAVED' AND d.saved_at<=$1))
+       AND NOT EXISTS (SELECT 1 FROM sync_jobs s WHERE s.document_id=d.id AND s.state IN ('QUEUED','RUNNING','RETRY','SENDING'))`, [syncCutoff]);
+  for (const row of derivatives.rows) {
+    if (row.ocr_staging_key) await storage.delete(row.ocr_staging_key);
+    if (row.result_staging_key) await storage.delete(row.result_staging_key);
+    await pool.query('UPDATE extractions SET ocr_staging_key=NULL,result_staging_key=NULL WHERE id=$1', [row.id]);
   }
 
   // 3. Reissue expired PENDING owner_assignment_requests WITHOUT releasing the student silence gate.
@@ -151,7 +164,8 @@ export async function runRetentionSweep(
   // 4. Orphan sweep backstop for unreferenced staging objects past buffer age.
   const referenced = await pool.query<{ staging_key: string }>(
     `SELECT staging_key FROM document_parts WHERE staging_key IS NOT NULL
-     UNION SELECT ocr_staging_key FROM extractions WHERE ocr_staging_key IS NOT NULL`,
+     UNION SELECT ocr_staging_key FROM extractions WHERE ocr_staging_key IS NOT NULL
+     UNION SELECT result_staging_key FROM extractions WHERE result_staging_key IS NOT NULL`,
   );
   const keys = new Set(referenced.rows.map((row) => row.staging_key));
   for (const object of await storage.listWithAge()) {
@@ -161,5 +175,6 @@ export async function runRetentionSweep(
       outcome.orphans += 1;
     }
   }
+  await reconcileStaging(pool, storage);
   return outcome;
 }

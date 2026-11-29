@@ -3,6 +3,9 @@ WORKDIR /app
 COPY package.json package-lock.json* ./
 RUN npm ci --ignore-scripts
 
+FROM deps AS prod-deps
+RUN npm prune --omit=dev --ignore-scripts
+
 FROM deps AS build
 COPY . .
 RUN npm run build
@@ -16,7 +19,7 @@ FROM node:26.13.1-bookworm-slim AS runtime
 ENV NODE_ENV=production
 RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 WORKDIR /app
-COPY --from=deps --chown=app:app /app/node_modules ./node_modules
+COPY --from=prod-deps --chown=app:app /app/node_modules ./node_modules
 COPY --from=build --chown=app:app /app/dist ./dist
 COPY --chown=app:app migrations ./migrations
 COPY --chown=app:app package.json ./

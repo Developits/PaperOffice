@@ -1,0 +1,23 @@
+# Opt-in credential overlay. Does NOT enable full-live or sensitive-media intake.
+# Use with -f compose.yaml -f compose.prod.yaml -f deploy/compose.google-auth.yaml
+x-google-auth: &google-auth
+  group_add: ["20001"]
+  environment: &google-env
+    GOOGLE_APPLICATION_CREDENTIALS_FILE: /run/secrets/google/service-account.json
+    GCP_PROJECT_ID: clever-rite-515818-b7
+    DOCUMENT_AI_LOCATION: europe-west2
+    DOCUMENT_AI_PROCESSOR_ID: 6b43766029d02cb3
+  volumes:
+    - type: bind
+      source: /etc/paperoffice/google/service-account.json
+      target: /run/secrets/google/service-account.json
+      read_only: true
+      bind:
+        create_host_path: false
+services:
+  api:
+    <<: *google-auth
+  worker:
+    <<: *google-auth
+  scheduler:
+    <<: *google-auth

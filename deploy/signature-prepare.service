@@ -1,0 +1,20 @@
+[Unit]
+Description=PaperOffice offline candidate preparation only (manual approval)
+
+[Service]
+Type=oneshot
+User=ubuntu
+UMask=0077
+WorkingDirectory=/home/ubuntu/projects/PaperOffice
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=true
+PrivateNetwork=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+MemoryMax=512M
+CPUQuota=25%
+TasksMax=16
+TimeoutStartSec=900
+ReadWritePaths=/home/ubuntu/.local/state/paperoffice-signature-store
+ExecStart=/usr/bin/python3 deploy/native-scanner/signature_update.py prepare /home/ubuntu/.local/state/paperoffice-signature-store /home/ubuntu/.local/share/paperoffice-signature-candidate

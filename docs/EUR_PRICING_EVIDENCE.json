@@ -1,0 +1,364 @@
+{
+  "retrievedAt": "2026-11-27T09:00:03.548156+00:00",
+  "status": "EUR_CATALOG_VERIFIED_SCOPED_APPROVAL_NOT_GRANTED",
+  "currency": "EUR",
+  "catalogOAuthScope": "https://www.googleapis.com/auth/cloud-billing.readonly",
+  "eurPricesRetrieved": true,
+  "catalogPagination": [
+    {
+      "path": "services",
+      "page": 1,
+      "count": 1781
+    },
+    {
+      "path": "services/3AFC-B84F-8D20/skus",
+      "page": 1,
+      "count": 1
+    },
+    {
+      "path": "services/74B1-77CF-C302/skus",
+      "page": 1,
+      "count": 56
+    },
+    {
+      "path": "services/807A-DB32-72DB/skus",
+      "page": 1,
+      "count": 2819
+    },
+    {
+      "path": "services/AEFD-7695-64FA/skus",
+      "page": 1,
+      "count": 958
+    },
+    {
+      "path": "services/BB51-353E-EAB2/skus",
+      "page": 1,
+      "count": 2
+    },
+    {
+      "path": "services/C7E2-9256-1C43/skus",
+      "page": 1,
+      "count": 5000
+    },
+    {
+      "path": "services/C7E2-9256-1C43/skus",
+      "page": 2,
+      "count": 5000
+    },
+    {
+      "path": "services/C7E2-9256-1C43/skus",
+      "page": 3,
+      "count": 270
+    },
+    {
+      "path": "services/D870-408D-92A6/skus",
+      "page": 1,
+      "count": 25
+    },
+    {
+      "path": "services/E5FE-878F-FECE/skus",
+      "page": 1,
+      "count": 49
+    }
+  ],
+  "catalogServices": [
+    {
+      "name": "services/3AFC-B84F-8D20",
+      "displayName": "Dace IT\u2120with Sense Traffic Pulse\u2122 and Vertex AI",
+      "totalSkus": 1,
+      "matchingSkus": 0
+    },
+    {
+      "name": "services/74B1-77CF-C302",
+      "displayName": "Vertex AI Search",
+      "totalSkus": 56,
+      "matchingSkus": 0
+    },
+    {
+      "name": "services/807A-DB32-72DB",
+      "displayName": "Cloud Contact Center AI Platform",
+      "totalSkus": 2819,
+      "matchingSkus": 6
+    },
+    {
+      "name": "services/AEFD-7695-64FA",
+      "displayName": "Gemini API",
+      "totalSkus": 958,
+      "matchingSkus": 45
+    },
+    {
+      "name": "services/BB51-353E-EAB2",
+      "displayName": "Gemini Data Analytics",
+      "totalSkus": 2,
+      "matchingSkus": 0
+    },
+    {
+      "name": "services/C7E2-9256-1C43",
+      "displayName": "Vertex AI",
+      "totalSkus": 10270,
+      "matchingSkus": 200
+    },
+    {
+      "name": "services/D870-408D-92A6",
+      "displayName": "Cloud Document AI API",
+      "totalSkus": 25,
+      "matchingSkus": 2
+    },
+    {
+      "name": "services/E5FE-878F-FECE",
+      "displayName": "Vertex AI Vision",
+      "totalSkus": 49,
+      "matchingSkus": 0
+    }
+  ],
+  "selectedSkus": [
+    {
+      "service": "Vertex AI",
+      "name": "services/C7E2-9256-1C43/skus/35D1-0973-0F96",
+      "skuId": "35D1-0973-0F96",
+      "description": "Gemini 3.1 Flash Lite Regional Text Input - Predictions",
+      "category": {
+        "serviceDisplayName": "Vertex AI",
+        "resourceFamily": "ApplicationServices",
+        "resourceGroup": "AiPlatform",
+        "usageType": "OnDemand"
+      },
+      "serviceRegions": [
+        "global"
+      ],
+      "pricingInfo": [
+        {
+          "summary": "",
+          "pricingExpression": {
+            "usageUnit": "count",
+            "displayQuantity": 1000000,
+            "tieredRates": [
+              {
+                "startUsageAmount": 0,
+                "unitPrice": {
+                  "currencyCode": "EUR",
+                  "units": "0",
+                  "nanos": 246
+                }
+              }
+            ],
+            "usageUnitDescription": "count",
+            "baseUnit": "count",
+            "baseUnitDescription": "count",
+            "baseUnitConversionFactor": 1
+          },
+          "currencyConversionRate": 0.8980999999998375,
+          "effectiveTime": "2026-11-26T08:00:00Z"
+        }
+      ],
+      "serviceProviderName": "Google",
+      "geoTaxonomy": {
+        "type": "GLOBAL",
+        "regions": []
+      }
+    },
+    {
+      "service": "Vertex AI",
+      "name": "services/C7E2-9256-1C43/skus/4476-E8B6-F0E6",
+      "skuId": "4476-E8B6-F0E6",
+      "description": "Gemini 3.1 Flash Lite Regional Text Output - Predictions",
+      "category": {
+        "serviceDisplayName": "Vertex AI",
+        "resourceFamily": "ApplicationServices",
+        "resourceGroup": "AiPlatform",
+        "usageType": "OnDemand"
+      },
+      "serviceRegions": [
+        "global"
+      ],
+      "pricingInfo": [
+        {
+          "summary": "",
+          "pricingExpression": {
+            "usageUnit": "count",
+            "displayQuantity": 1000000,
+            "tieredRates": [
+              {
+                "startUsageAmount": 0,
+                "unitPrice": {
+                  "currencyCode": "EUR",
+                  "units": "0",
+                  "nanos": 1481
+                }
+              }
+            ],
+            "usageUnitDescription": "count",
+            "baseUnit": "count",
+            "baseUnitDescription": "count",
+            "baseUnitConversionFactor": 1
+          },
+          "currencyConversionRate": 0.8980999999998375,
+          "effectiveTime": "2026-11-26T08:00:00Z"
+        }
+      ],
+      "serviceProviderName": "Google",
+      "geoTaxonomy": {
+        "type": "GLOBAL",
+        "regions": []
+      }
+    },
+    {
+      "service": "Cloud Document AI API",
+      "name": "services/D870-408D-92A6/skus/03C7-7B42-6CC7",
+      "skuId": "03C7-7B42-6CC7",
+      "description": "Number of pages processed for OCR processor.",
+      "category": {
+        "serviceDisplayName": "Cloud Document AI API",
+        "resourceFamily": "ApplicationServices",
+        "resourceGroup": "DocumentAI",
+        "usageType": "OnDemand"
+      },
+      "serviceRegions": [
+        "global"
+      ],
+      "pricingInfo": [
+        {
+          "summary": "",
+          "pricingExpression": {
+            "usageUnit": "count",
+            "displayQuantity": 1000,
+            "tieredRates": [
+              {
+                "startUsageAmount": 0,
+                "unitPrice": {
+                  "currencyCode": "EUR",
+                  "units": "0",
+                  "nanos": 0
+                }
+              },
+              {
+                "startUsageAmount": 1000,
+                "unitPrice": {
+                  "currencyCode": "EUR",
+                  "units": "0",
+                  "nanos": 1347149
+                }
+              },
+              {
+                "startUsageAmount": 5000000,
+                "unitPrice": {
+                  "currencyCode": "EUR",
+                  "units": "0",
+                  "nanos": 538859
+                }
+              }
+            ],
+            "usageUnitDescription": "count",
+            "baseUnit": "count",
+            "baseUnitDescription": "count",
+            "baseUnitConversionFactor": 1
+          },
+          "aggregationInfo": {
+            "aggregationLevel": "ACCOUNT",
+            "aggregationInterval": "MONTHLY",
+            "aggregationCount": 1
+          },
+          "currencyConversionRate": 0.8980999999998375,
+          "effectiveTime": "2026-11-26T08:00:00Z"
+        }
+      ],
+      "serviceProviderName": "Google",
+      "geoTaxonomy": {
+        "type": "GLOBAL",
+        "regions": []
+      }
+    },
+    {
+      "service": "Cloud Document AI API",
+      "name": "services/D870-408D-92A6/skus/0DE5-D760-0B59",
+      "skuId": "0DE5-D760-0B59",
+      "description": "Number of pages processed with premium OCR add ons.",
+      "category": {
+        "serviceDisplayName": "Cloud Document AI API",
+        "resourceFamily": "ApplicationServices",
+        "resourceGroup": "DocumentAI",
+        "usageType": "OnDemand"
+      },
+      "serviceRegions": [
+        "global"
+      ],
+      "pricingInfo": [
+        {
+          "summary": "",
+          "pricingExpression": {
+            "usageUnit": "count",
+            "displayQuantity": 1000,
+            "tieredRates": [
+              {
+                "startUsageAmount": 0,
+                "unitPrice": {
+                  "currencyCode": "EUR",
+                  "units": "0",
+                  "nanos": 5388599
+                }
+              }
+            ],
+            "usageUnitDescription": "count",
+            "baseUnit": "count",
+            "baseUnitDescription": "count",
+            "baseUnitConversionFactor": 1
+          },
+          "currencyConversionRate": 0.8980999999998375,
+          "effectiveTime": "2026-11-26T08:00:00Z"
+        }
+      ],
+      "serviceProviderName": "Google",
+      "geoTaxonomy": {
+        "type": "GLOBAL",
+        "regions": []
+      }
+    }
+  ],
+  "allRelevantCatalogEvidence": "docs/EUR_PRICING_CATALOG.json",
+  "perRequest": {
+    "ocr": {
+      "pages": 1,
+      "eur": "0.001347149",
+      "reservationCents": 1,
+      "freeTierAssumed": false,
+      "premiumAddonsRequested": false
+    },
+    "vertex": {
+      "model": "gemini-3.1-flash-lite",
+      "location": "eu",
+      "inputTokens": 1048576,
+      "inputBound": "documented entire model context, not UTF-8 byte equivalence",
+      "serializedRequestByteCap": 65536,
+      "outputIncludingThinkingTokens": 4096,
+      "candidateCount": 1,
+      "thinkingLevel": "MINIMAL",
+      "eur": "0.264015872",
+      "reservationCents": 27
+    }
+  },
+  "additionalAllowanceCents": 56,
+  "quoteExpiry": "2026-11-28T00:00:00Z",
+  "approvalGranted": false,
+  "paidRequests": 0,
+  "countTokensRequests": 0,
+  "workspaceWrites": 0,
+  "apiIamChanges": 0,
+  "existingHeldCents": {
+    "value": 100,
+    "source": "prior evidence only; ledger not queried or changed"
+  },
+  "sources": {
+    "catalog": "https://docs.cloud.google.com/billing/docs/reference/rest/v1/services.skus/list",
+    "model": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/3-1-flash-lite",
+    "thinkingVertex": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking",
+    "thinkingGenerateContent": "https://aistudio.google.com/docs/thinking?generate-content=true",
+    "countTokensFree": "https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/capabilities/get-token-count",
+    "vertexPricing": "https://cloud.google.com/model-garden/pricing",
+    "ocrPricing": "https://cloud.google.com/products/document-ai/pricing"
+  },
+  "countTokensDecision": "Officially no charge, supported for exact model, but not called: actual OCR-derived request does not yet exist; full-context bound makes estimate unnecessary.",
+  "outputContract": "Official Google generateContent thinking guide explicitly says max_output_tokens is an infrastructure-enforced hard cutoff including thought tokens; Vertex inference defines matching maxOutputTokens and same model supports MINIMAL. Not a claim that MINIMAL disables thinking.",
+  "scope": "2 synthetic one-page PDFs; 2 OCR process calls in europe-west2; 2 gemini-3.1-flash-lite generateContent calls in eu; no retries, tools, grounding, explicit cache, tuning, continuation or original student data.",
+  "limits": "Public catalog list rates, no negotiated discount/credit assumed. Taxes and unrelated provider spend are not app reservation guarantees. Account invoice currency/contract not inspected.",
+  "verificationLog": "/home/ubuntu/.hermes/cache/scratch/po-eur-pricing-checks.log"
+}

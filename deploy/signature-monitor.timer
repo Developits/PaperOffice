@@ -1,0 +1,10 @@
+[Unit]
+Description=PaperOffice local signature monitoring (approval required)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+Unit=signature-monitor.service
+
+[Install]
+WantedBy=timers.target

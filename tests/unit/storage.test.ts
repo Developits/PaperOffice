@@ -54,6 +54,7 @@ describe('encrypted staging storage', () => {
   it('deletes an object cleanly', async () => {
     await storage.put('drafts/x/2/original.pdf', Buffer.from('p'), key);
     await storage.delete('drafts/x/2/original.pdf');
+    await expect(storage.delete('drafts/x/2/original.pdf')).resolves.toBeUndefined();
     expect(await storage.exists('drafts/x/2/original.pdf')).toBe(false);
     expect(await storage.listKeys()).toEqual([]);
   });

@@ -1,0 +1,54 @@
+{
+  "verifiedAt": "2026-11-27T08:08:33.881Z",
+  "independentReadback": true,
+  "destinations": [
+    {
+      "owner": "Own",
+      "spreadsheetId": "154U48uNhk25oqp5xDQztu1jIDwbFZTaGFArzjyC-YVI",
+      "tab": "CONNECTED SYNTHETIC AI V2",
+      "gid": 1283056196,
+      "row": 2,
+      "studentRows": 1,
+      "folderHierarchyVerified": true,
+      "missingAcademicFieldsRemainBlank": true,
+      "files": [
+        {
+          "id": "1FqUvGsQQAJGcBHWrPHRv6JMiivN86mfK",
+          "bytes": 653,
+          "sha256": "3ab3648b3b0f8363f56d300c266632c9edc683940fb6ba0901dd04d0bce116bc",
+          "equalsGeneratedFixture": true
+        },
+        {
+          "id": "1cn96md7K7iqBd5JyGCII5N5VN0W0aRmZ",
+          "bytes": 653,
+          "sha256": "3ab3648b3b0f8363f56d300c266632c9edc683940fb6ba0901dd04d0bce116bc",
+          "equalsGeneratedFixture": true
+        }
+      ]
+    },
+    {
+      "owner": "Mukter",
+      "spreadsheetId": "1JD1MbyQXA15lgq7S21G3dFu2YZHo494WOOlZwt_AhB8",
+      "tab": "CONNECTED SYNTHETIC AI V2",
+      "gid": 583810877,
+      "row": 2,
+      "studentRows": 1,
+      "folderHierarchyVerified": true,
+      "missingAcademicFieldsRemainBlank": true,
+      "files": [
+        {
+          "id": "1zMM8rPm9wv-eOnkfs_BZWhnsxywgO4m4",
+          "bytes": 653,
+          "sha256": "3ab3648b3b0f8363f56d300c266632c9edc683940fb6ba0901dd04d0bce116bc",
+          "equalsGeneratedFixture": true
+        },
+        {
+          "id": "1nhdq8Bz1pV_khuhblpFAwIZhWxEicOY7",
+          "bytes": 653,
+          "sha256": "3ab3648b3b0f8363f56d300c266632c9edc683940fb6ba0901dd04d0bce116bc",
+          "equalsGeneratedFixture": true
+        }
+      ]
+    }
+  ]
+}

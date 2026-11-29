@@ -4,6 +4,7 @@ import { requestJson, type RetryOptions } from './http.js';
 
 export interface TokenProvider {
   getToken(): Promise<string>;
+  validateToken?(token: string): Promise<void>;
 }
 
 export class StaticTokenProvider implements TokenProvider {
@@ -81,14 +82,25 @@ function base64Url(input: string | Buffer): string {
 export class ServiceAccountTokenProvider implements TokenProvider {
   private cached: string | null = null;
   private expiresAt = 0;
+  private refreshing: Promise<string> | null = null;
 
   constructor(private readonly config: ServiceAccountConfig, private readonly options: RetryOptions = {}) {}
 
   async getToken(): Promise<string> {
     if (this.cached !== null && Date.now() < this.expiresAt) return this.cached;
+    if (this.refreshing !== null) return this.refreshing;
+    this.refreshing = this.refresh().catch(() => {
+      throw new Error('SERVICE_ACCOUNT_AUTH_FAILED');
+    }).finally(() => { this.refreshing = null; });
+    return this.refreshing;
+  }
+
+  private async refresh(): Promise<string> {
     const tokenUri = this.config.tokenUrl
       ?? this.config.credentials.token_uri
       ?? 'https://oauth2.googleapis.com/token';
+    if (tokenUri !== 'https://oauth2.googleapis.com/token') throw new Error('UNTRUSTED_TOKEN_ENDPOINT');
+    const startedAt = Date.now();
     const nowSec = Math.floor(Date.now() / 1000);
     const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
     const claimSet = base64Url(JSON.stringify({
@@ -111,15 +123,19 @@ export class ServiceAccountTokenProvider implements TokenProvider {
     }).toString();
     const response = await requestJson<TokenResponse>({
       url: tokenUri,
+      redirect: 'error',
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
       timeoutMs: 15_000,
     }, { retries: this.config.retries ?? 2, ...this.options });
     const token = response.body.access_token;
-    if (token === undefined) throw new Error('ACCESS_TOKEN_MISSING');
+    const lifetime = response.body.expires_in;
+    if (typeof token !== 'string' || !token.trim() || typeof lifetime !== 'number'
+        || !Number.isFinite(lifetime) || lifetime <= 60 || lifetime > 3600
+        || Date.now() >= startedAt + (lifetime - 60) * 1000) throw new Error('INVALID_TOKEN_RESPONSE');
     this.cached = token;
-    this.expiresAt = Date.now() + Math.max(60, (response.body.expires_in ?? 3600) - 60) * 1000;
+    this.expiresAt = startedAt + (lifetime - 60) * 1000;
     return token;
   }
 }
@@ -129,7 +145,11 @@ export async function loadServiceAccountProvider(
   scopes: readonly string[],
   options: RetryOptions = {},
 ): Promise<ServiceAccountTokenProvider> {
-  const raw = JSON.parse(await readFile(keyFilePath, 'utf8')) as Partial<ServiceAccountCredentials>;
+  let raw: Partial<ServiceAccountCredentials>;
+  try {
+    raw = JSON.parse(await readFile(keyFilePath, 'utf8')) as Partial<ServiceAccountCredentials>;
+    if (raw === null || typeof raw !== 'object') throw new Error();
+  } catch { throw new Error('INVALID_SERVICE_ACCOUNT_KEY'); }
   if (typeof raw.client_email !== 'string' || typeof raw.private_key !== 'string') {
     throw new Error('INVALID_SERVICE_ACCOUNT_KEY');
   }

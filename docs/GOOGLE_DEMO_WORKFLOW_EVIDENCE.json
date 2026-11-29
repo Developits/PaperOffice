@@ -1,0 +1,137 @@
+{
+  "completedAt": "2026-11-27T07:04:54.976Z",
+  "OCR": "NOT_LIVE",
+  "extraction": "EXPLICIT_SYNTHETIC_SEEDED_REVIEW",
+  "whatsapp": "RECORDED_NOT_TRANSMITTED",
+  "paidTransmissions": 0,
+  "realApplicationHandlers": true,
+  "realJobDispatcherProcessor": true,
+  "realGoogleDriveSheets": true,
+  "destinations": [
+    {
+      "owner": "Own",
+      "applicationId": "app:de9c2158-a9fa-411a-9889-912992b0e525",
+      "studentUuid": "student:e531428c-9a46-4a47-a23b-dcbad5dd7a4d",
+      "row": 2,
+      "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/154U48uNhk25oqp5xDQztu1jIDwbFZTaGFArzjyC-YVI/edit#gid=0&range=A2",
+      "rootUrl": "https://drive.google.com/drive/folders/1q7C79rNxNR-I1hTHzzLFbkCgOkAirqzH",
+      "folderUrl": "https://drive.google.com/drive/folders/1Tb4vVWPFi0f0lpdvd3kxSHlpKbeojD8p",
+      "firstDocumentSaved": "https://drive.google.com/file/d/1MWLBql55BpR7PFwHQKchvxcnV1ArxJAK/view",
+      "secondDocumentSaved": "https://drive.google.com/file/d/1yoqdmKIvW2GGpET31ABgNgOzBgLhrtbv/view",
+      "files": [
+        {
+          "parents": [
+            "1Tb4vVWPFi0f0lpdvd3kxSHlpKbeojD8p"
+          ],
+          "size": "653",
+          "id": "1yoqdmKIvW2GGpET31ABgNgOzBgLhrtbv",
+          "name": "SYNTHETIC DEMO Own OCR NOT LIVE - HSC Certificate.pdf"
+        },
+        {
+          "parents": [
+            "1Tb4vVWPFi0f0lpdvd3kxSHlpKbeojD8p"
+          ],
+          "size": "653",
+          "id": "1MWLBql55BpR7PFwHQKchvxcnV1ArxJAK",
+          "name": "SYNTHETIC DEMO Own OCR NOT LIVE - Passport.pdf"
+        }
+      ],
+      "rowValues": {
+        "Student UUID": "student:e531428c-9a46-4a47-a23b-dcbad5dd7a4d",
+        "Profile Revision": "1",
+        "Student ID (passport number)": "DEMOOWN0001",
+        "Passport Issuing Country": "BGD",
+        "Owner": "Own",
+        "Current Country": "ITA",
+        "Degree Type": "MASTER",
+        "Visa Type": "ITALY_FAMILY",
+        "Given Names": "SYNTHETIC DEMO",
+        "Surname": "Own",
+        "Full Name": "SYNTHETIC DEMO Own OCR NOT LIVE",
+        "Nationality": "BGD",
+        "HSC GPA": "5",
+        "HSC Grading Scale": "5",
+        "HSC Passing Year": "2021",
+        "HSC Board/Institution": "SYNTHETIC DEMO BOARD",
+        "Drive Folder URL": "https://drive.google.com/drive/folders/1Tb4vVWPFi0f0lpdvd3kxSHlpKbeojD8p",
+        "Passport URL": "https://drive.google.com/file/d/1MWLBql55BpR7PFwHQKchvxcnV1ArxJAK/view",
+        "HSC Certificate URL": "https://drive.google.com/file/d/1yoqdmKIvW2GGpET31ABgNgOzBgLhrtbv/view",
+        "Last Sync UTC": "2026-11-27T07:04:30.107Z"
+      }
+    },
+    {
+      "owner": "Mukter",
+      "applicationId": "app:01f5bd8c-6b82-4ff3-9616-5cb6347b48cf",
+      "studentUuid": "student:ae1a670a-63c6-4059-823a-f59466294e83",
+      "row": 2,
+      "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/1JD1MbyQXA15lgq7S21G3dFu2YZHo494WOOlZwt_AhB8/edit#gid=0&range=A2",
+      "rootUrl": "https://drive.google.com/drive/folders/1Yc2DE-0nlNxDaEFNIFpOruny3s_Lj1x4",
+      "folderUrl": "https://drive.google.com/drive/folders/1TjtOn-k4ruX8aNeUVauQWPIWax7fwga8",
+      "firstDocumentSaved": "https://drive.google.com/file/d/17dcCqnspmVP9aHhuNfSr6yfG3BM-9NYe/view",
+      "secondDocumentSaved": "https://drive.google.com/file/d/1Ksif4nZmNro4y_Rv_U-bjqt036cWD-bK/view",
+      "files": [
+        {
+          "parents": [
+            "1TjtOn-k4ruX8aNeUVauQWPIWax7fwga8"
+          ],
+          "size": "653",
+          "id": "1Ksif4nZmNro4y_Rv_U-bjqt036cWD-bK",
+          "name": "SYNTHETIC DEMO Mukter OCR NOT LIVE - HSC Certificate.pdf"
+        },
+        {
+          "parents": [
+            "1TjtOn-k4ruX8aNeUVauQWPIWax7fwga8"
+          ],
+          "size": "653",
+          "id": "17dcCqnspmVP9aHhuNfSr6yfG3BM-9NYe",
+          "name": "SYNTHETIC DEMO Mukter OCR NOT LIVE - Passport.pdf"
+        }
+      ],
+      "rowValues": {
+        "Student UUID": "student:ae1a670a-63c6-4059-823a-f59466294e83",
+        "Profile Revision": "1",
+        "Student ID (passport number)": "DEMOMUKTER0001",
+        "Passport Issuing Country": "BGD",
+        "Owner": "Mukter",
+        "Current Country": "ITA",
+        "Degree Type": "MASTER",
+        "Visa Type": "ITALY_FAMILY",
+        "Given Names": "SYNTHETIC DEMO",
+        "Surname": "Mukter",
+        "Full Name": "SYNTHETIC DEMO Mukter OCR NOT LIVE",
+        "Nationality": "BGD",
+        "HSC GPA": "5",
+        "HSC Grading Scale": "5",
+        "HSC Passing Year": "2021",
+        "HSC Board/Institution": "SYNTHETIC DEMO BOARD",
+        "Drive Folder URL": "https://drive.google.com/drive/folders/1TjtOn-k4ruX8aNeUVauQWPIWax7fwga8",
+        "Passport URL": "https://drive.google.com/file/d/17dcCqnspmVP9aHhuNfSr6yfG3BM-9NYe/view",
+        "HSC Certificate URL": "https://drive.google.com/file/d/1Ksif4nZmNro4y_Rv_U-bjqt036cWD-bK/view",
+        "Last Sync UTC": "2026-11-27T07:04:30.107Z"
+      }
+    }
+  ],
+  "syncStates": [
+    {
+      "state": "SUCCEEDED",
+      "count": 4
+    }
+  ],
+  "independentLiveOcr": {
+    "startedAt": "2026-11-27T07:06:23.090Z",
+    "finishedAt": "2026-11-27T07:06:24.985Z",
+    "outcome": "OCR_SUCCEEDED",
+    "httpStatus": 200,
+    "paidTransmissions": 1,
+    "pageCount": 1,
+    "textSha256": "0559c39ff3077556325ef34cfe60fccda53cf1c2e67f7c3ae420aa7e9028dd20",
+    "providerRequestId": null,
+    "invoiceConfirmed": false,
+    "runId": "6e6146ce-1d2b-4cf9-9567-202611270001",
+    "reservationId": "1a652f7a-fa51-480a-9530-43b02e6b5cf0",
+    "reservedCents": 100,
+    "heldCentsReadBack": 100,
+    "actualCents": null,
+    "note": "Independent production DocumentAiRest call on exact generated PDF fixture. Does not make seeded application extraction live."
+  }
+}

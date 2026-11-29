@@ -1,0 +1,26 @@
+# INACTIVE OFFLINE CHECK ONLY. Not a linked-session migration/deployment spec.
+# No ports, account volumes, env-file, host networking or external egress.
+services:
+  openwa-isolation-check:
+    profiles: [offline-check]
+    image: sha256:c893f306aca81a28e12a69eeff2ea88f1eba0e16d047decf455baf353d9908a3
+    user: '20002:20002'
+    read_only: true
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    init: true
+    restart: 'no'
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+    shm_size: 64m
+    ulimits:
+      fsize: {soft: 134217728, hard: 134217728}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m,uid=20002,gid=20002,mode=0700
+      - /data:rw,noexec,nosuid,nodev,size=128m,uid=20002,gid=20002,mode=0700
+    entrypoint: ['/usr/bin/env', '-i', 'PATH=/usr/local/bin:/usr/bin:/bin', 'HOME=/data', 'TMPDIR=/tmp', 'node']
+    command: ['/opt/openwa/checks/containment-check.mjs']
+    volumes:
+      - ./containment-check.mjs:/opt/openwa/checks/containment-check.mjs:ro

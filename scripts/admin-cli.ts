@@ -5,6 +5,7 @@ import { loadKeyFile } from '../src/security/keys.js';
 import { decryptField, encryptField } from '../src/security/encryption.js';
 import { hmacToken } from '../src/security/hmac.js';
 import { approveAssignment } from '../src/repositories/records.js';
+import { enqueueJob } from '../src/repositories/ledger.js';
 import { ownerForCode } from '../src/domain/owners.js';
 import { CATEGORIES } from '../src/domain/enums.js';
 import { sheetHeaderToFieldKey } from '../src/domain/sheet-mapping.js';
@@ -110,11 +111,21 @@ try {
         [arg1, decision === 'DISMISS' ? 'DISMISSED' : 'RESOLVED'],
       );
       if (app) {
-        await client.query(
+        const retried = await client.query<{ id: string; document_id: string | null }>(
           `UPDATE sync_jobs SET state='RETRY', next_attempt_at=now(), updated_at=now()
-           WHERE application_id=$1 AND state='REVIEW' AND checkpoint='SHEET_CONFLICT'`,
+           WHERE application_id=$1 AND state='REVIEW' AND checkpoint='SHEET_CONFLICT'
+           RETURNING id, document_id`,
           [app.id],
         );
+        for (const row of retried.rows) {
+          await enqueueJob(client, {
+            id: `job:sync:${row.id}:${randomUUID().slice(0, 8)}`,
+            idempotencyKey: `sync-resolve:${row.id}:${randomUUID().slice(0, 8)}`,
+            applicationId: app.id,
+            documentId: row.document_id,
+            kind: 'sync',
+          });
+        }
       }
     });
     await audit(null, 'CONFLICT_RESOLVED', arg1, decision);
@@ -123,8 +134,9 @@ try {
     const category = arg2.toUpperCase();
     if (!(CATEGORIES as readonly string[]).includes(category)) throw new Error('INVALID_CATEGORY');
     await withTransaction(pool, async (client) => {
-      await client.query(
-        `UPDATE documents SET category=$2, state='STAGED', updated_at=now() WHERE id=$1`,
+      const updated = await queryOne<{ application_id: string }>(
+        client,
+        `UPDATE documents SET category=$2, state='STAGED', updated_at=now() WHERE id=$1 RETURNING application_id`,
         [arg1, category],
       );
       if (arg3) {
@@ -132,6 +144,15 @@ try {
           `UPDATE document_parts SET part_code=$2 WHERE document_id=$1 AND part_code='SINGLE'`,
           [arg1, arg3.toUpperCase()],
         );
+      }
+      if (updated) {
+        await enqueueJob(client, {
+          id: `job:extract:${arg1}:${randomUUID().slice(0, 8)}`,
+          idempotencyKey: `reclassify:${arg1}:${category}:${randomUUID().slice(0, 8)}`,
+          applicationId: updated.application_id,
+          documentId: arg1,
+          kind: 'extract',
+        });
       }
     });
     await audit(null, 'RECLASSIFIED', arg1, category);

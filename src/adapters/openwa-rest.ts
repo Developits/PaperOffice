@@ -1,4 +1,4 @@
-import { requestBytesWithMeta, requestJson, type RetryOptions } from './http.js';
+import { ProviderHttpError, requestBytesWithMeta, requestJson, type RetryOptions } from './http.js';
 import type { OutboundMessage, SendResult, WhatsAppGateway } from './whatsapp.js';
 import type { MediaAsset, MediaProvider, MediaResolution } from './media.js';
 import { decodeOpenWaMediaId } from '../conversation/openwa-webhook.js';
@@ -7,11 +7,15 @@ export interface OpenWaConfig {
   readonly baseUrl: string;
   readonly apiKey: string;
   readonly sessionId: string;
+  /** v5 Easy API is the default. session-api is only for the older custom gateway. */
+  readonly protocol?: 'easy-api' | 'session-api';
   readonly timeoutMs?: number;
 }
 
 interface OpenWaSendResponse {
   messageId?: string;
+  success?: boolean;
+  data?: unknown;
   timestamp?: number;
 }
 
@@ -64,18 +68,27 @@ export class OpenWaWhatsappGateway implements WhatsAppGateway, MediaProvider {
 
   async send(message: OutboundMessage): Promise<SendResult> {
     const destination = message.toWaAddress ?? message.contactId;
+    const easyApi = this.config.protocol !== 'session-api';
     const response = await requestJson<OpenWaSendResponse>({
-      url: `${this.sessionPath}/messages/send-text`,
+      url: easyApi ? `${this.baseUrl}/api/messages/sendText` : `${this.sessionPath}/messages/send-text`,
       method: 'POST',
       headers: this.headers,
-      body: JSON.stringify({
-        chatId: this.chatIdFor(destination),
-        text: this.renderText(message),
-      }),
+      body: JSON.stringify(easyApi
+        ? { to: this.chatIdFor(destination), content: this.renderText(message) }
+        : { chatId: this.chatIdFor(destination), text: this.renderText(message) }),
       timeoutMs: this.config.timeoutMs,
-    }, this.options);
+    }, easyApi ? { ...this.options, retries: 0 } : this.options).catch((error: unknown) => {
+      // Easy API sendText has no idempotency contract. Even HTTP 500 can follow
+      // a successful WhatsApp send: quarantine rather than let outbox resend.
+      if (easyApi && error instanceof ProviderHttpError) return null;
+      throw error;
+    });
 
-    const id = response.body.messageId;
+    const body = response?.body;
+    const id = body === null || typeof body !== 'object' ? undefined : easyApi
+      ? (body.success === true && typeof body.data === 'string'
+        && /^(true|false)_[^\s_]+@[^\s_]+_[^\s]+$/.test(body.data) ? body.data : undefined)
+      : body.messageId;
     return {
       providerMessageId: id !== undefined && id.length > 0 ? id : `openwa-unknown:${Date.now()}`,
       state: id !== undefined && id.length > 0 ? 'SENT' : 'UNKNOWN',
@@ -83,6 +96,7 @@ export class OpenWaWhatsappGateway implements WhatsAppGateway, MediaProvider {
   }
 
   async resolve(mediaId: string): Promise<MediaResolution> {
+    if (this.config.protocol !== 'session-api') throw new Error('OPENWA_EASY_API_MEDIA_DISABLED');
     const decoded = decodeOpenWaMediaId(mediaId);
     if (decoded === null) throw new Error('OPENWA_MEDIA_ID_INVALID');
     return {
@@ -92,7 +106,7 @@ export class OpenWaWhatsappGateway implements WhatsAppGateway, MediaProvider {
     };
   }
 
-  async download(resolution: MediaResolution): Promise<MediaAsset> {
+  async download(resolution: MediaResolution, limits?: { readonly maxBytes: number }): Promise<MediaAsset> {
     // The URL is built by resolve(), but validate it again before sending the API key:
     // only this OpenWA instance's session media route is acceptable.
     const parsed = new URL(resolution.url);
@@ -109,7 +123,8 @@ export class OpenWaWhatsappGateway implements WhatsAppGateway, MediaProvider {
       method: 'GET',
       headers: { accept: '*/*', 'x-api-key': this.config.apiKey },
       timeoutMs: this.config.timeoutMs ?? 30_000,
-    }, this.options);
+      redirect: 'error',
+    }, { ...this.options, maxBytes: limits?.maxBytes ?? 15 * 1024 * 1024 });
     return {
       bytes: result.bytes,
       mimeType: result.contentType ?? resolution.mimeType ?? 'application/octet-stream',

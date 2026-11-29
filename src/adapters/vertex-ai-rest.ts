@@ -4,8 +4,19 @@ import type { OcrResult } from './document-ai.js';
 import type { ExtractionProvider, ExtractionUsage } from './vertex-ai.js';
 import { parseExtractionEnvelope, type ExtractionEnvelope } from '../schemas/extraction.js';
 import { buildVertexResponseSchema, schemaSpecFor } from '../schemas/documents.js';
+import type { FinancialGuard } from '../security/financial-guard.js';
+
+export function vertexEndpoint(location: string): string {
+  if (location === 'eu') return 'https://aiplatform.eu.rep.googleapis.com';
+  if (location === 'us') return 'https://aiplatform.us.rep.googleapis.com';
+  if (location === 'global') return 'https://aiplatform.googleapis.com';
+  if (!/^[a-z]+-[a-z]+[0-9]+$/.test(location)) throw new Error('VERTEX_LOCATION_INVALID');
+  return `https://${location}-aiplatform.googleapis.com`;
+}
 
 export interface VertexConfig {
+  readonly financialGuard?: FinancialGuard;
+  readonly maxOutputTokens?: number;
   readonly baseUrl: string;
   readonly projectId: string;
   readonly location: string;
@@ -23,6 +34,7 @@ interface GenerateResponse {
   usageMetadata?: {
     promptTokenCount?: number;
     candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
   };
 }
 
@@ -35,10 +47,7 @@ export class VertexAiRest implements ExtractionProvider {
     this.modelId = config.modelId;
   }
 
-  async extract(
-    ocr: OcrResult,
-    documentType: string,
-  ): Promise<ExtractionEnvelope & { readonly usage?: ExtractionUsage }> {
+  preview(ocr: OcrResult, documentType: string) {
     const spec = schemaSpecFor(documentType);
     const max = this.config.maxInputChars ?? 60_000;
     const source = ocr.fullText.slice(0, max);
@@ -53,28 +62,52 @@ export class VertexAiRest implements ExtractionProvider {
       `OCR (${ocr.location}, ${ocr.pages.length} page(s)):\n${source}`,
     ].join('\n');
 
-    const token = await this.config.tokens.getToken();
     const url = `${this.config.baseUrl}/v1/projects/${this.config.projectId}/locations/${this.config.location}/publishers/google/models/${this.config.modelId}:generateContent`;
-    const response = await requestJson<GenerateResponse>({
-      url,
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+    const maxOutputTokens = this.config.maxOutputTokens;
+    if (!Number.isSafeInteger(maxOutputTokens) || !maxOutputTokens || maxOutputTokens < 1) throw new Error('FINANCIAL_OUTPUT_BOUND_REQUIRED');
+    const body = JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0,
+          maxOutputTokens,
+          candidateCount: 1,
+          thinkingConfig: this.config.modelId === 'gemini-3.1-flash-lite' ? { thinkingLevel: 'MINIMAL' } : { thinkingBudget: 0 },
           responseMimeType: 'application/json',
           responseSchema: buildVertexResponseSchema(spec.category),
         },
-      }),
+      });
+    const bounds = { requestBytes: Buffer.byteLength(body), pages: ocr.pages.length, outputTokens: maxOutputTokens };
+    return { url, body, bounds, maxOutputTokens };
+  }
+
+  async extract(
+    ocr: OcrResult,
+    documentType: string,
+  ): Promise<ExtractionEnvelope & { readonly usage?: ExtractionUsage }> {
+    const guard = this.config.financialGuard;
+    if (!guard) throw new Error('FINANCIAL_GUARD_REQUIRED');
+    const { url, body, bounds, maxOutputTokens } = this.preview(ocr, documentType);
+    const quote = guard.quote(url, bounds);
+    const token = await this.config.tokens.getToken();
+    const response = await requestJson<GenerateResponse>({
+      url, method: 'POST', body,
+      authorizeAttempt: () => guard.authorize(url, bounds),
+      redirect: 'error',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
       timeoutMs: this.config.timeoutMs ?? 60_000,
     }, this.options);
 
+    if ((response.body.usageMetadata?.promptTokenCount ?? 0) > quote.maxInputTokens
+        || (response.body.usageMetadata?.candidatesTokenCount ?? 0) + (response.body.usageMetadata?.thoughtsTokenCount ?? 0) > maxOutputTokens) {
+      await guard.freeze();
+      throw new Error('FINANCIAL_PROVIDER_BOUND_EXCEEDED');
+    }
     const candidate = response.body.candidates?.[0];
     if (candidate?.finishReason === 'SAFETY' || candidate?.finishReason === 'RECITATION') {
       throw new Error(`VERTEX_REFUSED:${candidate.finishReason}`);
     }
-    const text = candidate?.content?.parts?.[0]?.text;
+    if ((this.config.modelId === 'gemini-3.1-flash-lite' && candidate?.finishReason !== 'STOP') || (candidate?.finishReason && candidate.finishReason !== 'STOP')) throw new Error('VERTEX_INCOMPLETE_RESPONSE');
+    const text = candidate?.content?.parts?.filter(part => !(part as { thought?: boolean }).thought).map(part => part.text ?? '').join('');
     if (text === undefined) throw new Error('VERTEX_RESPONSE_EMPTY');
     const parsed: unknown = JSON.parse(text);
     const envelope = parseExtractionEnvelope(parsed);

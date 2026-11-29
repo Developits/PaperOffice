@@ -107,12 +107,12 @@ export class MetaWhatsappGateway implements WhatsAppGateway, MediaProvider {
     return { url: response.body.url, mimeType: response.body.mime_type ?? null };
   }
 
-  async downloadMedia(url: string): Promise<Buffer> {
+  async downloadMedia(url: string, maxBytes = 15 * 1024 * 1024): Promise<Buffer> {
     const parsed = new URL(url);
     if (!this.config.allowedDownloadHosts.includes(parsed.hostname)) throw new Error('MEDIA_HOST_NOT_ALLOWED');
     return requestBytes({
       url, method: 'GET', headers: this.auth, timeoutMs: this.config.timeoutMs,
-    }, { ...this.options, allowedRedirectHosts: this.config.allowedDownloadHosts });
+    }, { ...this.options, maxBytes, allowedRedirectHosts: this.config.allowedDownloadHosts });
   }
 
   // MediaProvider contract (shared with MockMediaProvider in stageMedia)
@@ -125,8 +125,8 @@ export class MetaWhatsappGateway implements WhatsAppGateway, MediaProvider {
     };
   }
 
-  async download(resolution: MediaResolution): Promise<MediaAsset> {
-    const bytes = await this.downloadMedia(resolution.url);
+  async download(resolution: MediaResolution, limits?: { readonly maxBytes: number }): Promise<MediaAsset> {
+    const bytes = await this.downloadMedia(resolution.url, limits?.maxBytes);
     return {
       bytes,
       mimeType: resolution.mimeType ?? 'application/octet-stream',

@@ -1,5 +1,11 @@
 import { generateKeyPairSync } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, afterEach, describe, expect, it } from 'vitest';
+import type { Pool } from 'pg';
+import { migratedPool } from './helpers.js';
+import { syntheticGuard, syntheticPreflight } from '../helpers/financial.js';
+let financialPool: Pool;
+beforeAll(async () => { financialPool = await migratedPool(); });
+afterAll(async () => { await financialPool.end(); });
 import { startFakeServer, type FakeServer } from '../helpers/fake-provider-server.js';
 import { requestJson } from '../../src/adapters/http.js';
 import { MetaWhatsappGateway } from '../../src/adapters/whatsapp-rest.js';
@@ -208,10 +214,9 @@ describe('Google auth', () => {
       publicKeyEncoding: { type: 'spki', format: 'pem' },
     });
     const sa = new ServiceAccountTokenProvider({
-      tokenUrl: `${fake.baseUrl}/token`,
       credentials: { client_email: 'bot@test.iam.gserviceaccount.com', private_key: privateKey },
       scopes: ['https://www.googleapis.com/auth/cloud-platform'],
-    });
+    }, { fetchImpl: async (_url, init) => fetch(`${fake.baseUrl}/token`, init) });
     expect(await sa.getToken()).toBe('access-2');
     expect(await sa.getToken()).toBe('access-2');
     expect(calls).toBe(2);
@@ -239,6 +244,8 @@ describe('Document AI and Vertex REST adapters', () => {
       };
     });
     const ocr = await new DocumentAiRest({
+      financialGuard: syntheticGuard(financialPool, [`${fake.baseUrl}/v1/projects/p/locations/eu/processors/proc/processorVersions/v1:process`]),
+      preflightScanner: syntheticPreflight,
       baseUrl: fake.baseUrl, projectId: 'p', location: 'eu', processorId: 'proc',
       processorVersion: 'v1', tokens: new StaticTokenProvider('t'), maxBytes: 1024,
     }).process(syntheticPdf(2), 'application/pdf');
@@ -247,6 +254,7 @@ describe('Document AI and Vertex REST adapters', () => {
     expect(ocr.pages[1]?.text).toBe('Page Two Text');
     expect(ocr.pages[0]?.confidence).toBe(0.95);
     await expect(new DocumentAiRest({
+      financialGuard: syntheticGuard(financialPool, []),
       baseUrl: fake.baseUrl, projectId: 'p', location: 'eu', processorId: 'proc',
       tokens: new StaticTokenProvider('t'), maxBytes: 4,
     }).process(Buffer.from('longer'), 'application/pdf')).rejects.toThrow('DOCUMENT_TOO_LARGE_FOR_ONLINE_OCR');
@@ -266,6 +274,8 @@ describe('Document AI and Vertex REST adapters', () => {
       },
     }));
     const result = await new VertexAiRest({
+      financialGuard: syntheticGuard(financialPool, [`${fake.baseUrl}/v1/projects/p/locations/asia-southeast1/publishers/google/models/gemini-2.5-flash:generateContent`]),
+      maxOutputTokens: 1024,
       baseUrl: fake.baseUrl, projectId: 'p', location: 'asia-southeast1', modelId: 'gemini-2.5-flash',
       tokens: new StaticTokenProvider('t'),
     }).extract({

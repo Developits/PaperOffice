@@ -5,6 +5,7 @@ import type { StoredObject, StagingStorage } from './storage.js';
 
 const NONCE_BYTES = 12;
 const TAG_BYTES = 16;
+const CHUNK_BYTES = 256 * 1024;
 
 function safePath(root: string, key: string): string {
   if (key.length === 0 || isAbsolute(key) || key.includes('\\') || key.split('/').includes('..')) {
@@ -31,23 +32,27 @@ export class EncryptedFilesystemStorage implements StagingStorage {
 
     const nonce = randomBytes(NONCE_BYTES);
     const cipher = createCipheriv('aes-256-gcm', keyBytes, nonce);
-    const ciphertext = Buffer.concat([
-      nonce,
-      cipher.update(plaintext),
-      cipher.final(),
-      cipher.getAuthTag(),
-    ]);
-    const sha256 = createHash('sha256').update(plaintext).digest('hex');
+    const hash = createHash('sha256');
 
     const handle = await open(partial, 'w', 0o600);
     try {
-      await handle.writeFile(ciphertext);
+      await handle.write(nonce);
+      // Encrypt and hash in bounded chunks to avoid allocating a second full-file ciphertext Buffer.
+      for (let offset = 0; offset < plaintext.length; offset += CHUNK_BYTES) {
+        const slice = plaintext.subarray(offset, Math.min(offset + CHUNK_BYTES, plaintext.length));
+        hash.update(slice);
+        const encChunk = cipher.update(slice);
+        if (encChunk.length > 0) await handle.write(encChunk);
+      }
+      const tail = cipher.final();
+      if (tail.length > 0) await handle.write(tail);
+      await handle.write(cipher.getAuthTag());
       await handle.sync();
     } finally {
       await handle.close();
     }
     await rename(partial, target);
-    return { byteSize: plaintext.length, sha256 };
+    return { byteSize: plaintext.length, sha256: hash.digest('hex') };
   }
 
   async read(key: string, keyBytes: Buffer): Promise<Buffer> {
@@ -63,7 +68,8 @@ export class EncryptedFilesystemStorage implements StagingStorage {
   }
 
   async delete(key: string): Promise<void> {
-    await unlink(safePath(this.root, key));
+    try { await unlink(safePath(this.root, key)); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   }
 
   async exists(key: string): Promise<boolean> {

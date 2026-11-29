@@ -1,4 +1,7 @@
 import type { Pool } from 'pg';
+import { randomUUID } from 'node:crypto';
+import { statfs } from 'node:fs/promises';
+import { reserveStaging, releaseStaging, finalizeStaging, type StagingQuotaLimits } from '../repositories/staging-quota.js';
 import type { StagingStorage } from '../adapters/storage.js';
 import type { OcrProvider } from '../adapters/document-ai.js';
 import type { ExtractionProvider } from '../adapters/vertex-ai.js';
@@ -11,6 +14,7 @@ import { withTransaction } from '../repositories/db.js';
 import { encryptField } from '../security/encryption.js';
 
 export interface ExtractContext {
+  readonly quota?: { root: string; limits: StagingQuotaLimits };
   readonly pool: Pool;
   readonly storage: StagingStorage;
   readonly storageKey: Buffer;
@@ -42,6 +46,29 @@ export interface ExtractOutcome {
 const GATED = ['AWAITING_OWNER_APPROVAL', 'PASSPORT_SYNCING', 'PASSPORT_RECOVERY'];
 
 export async function runExtraction(ctx: ExtractContext, input: ExtractInput): Promise<ExtractOutcome> {
+  if (!ctx.quota || (input.documentType !== null && schemaSpecFor(input.documentType).fileOnly)) return runExtractionCore(ctx, input);
+  const app = await ctx.pool.query<{ status: string }>('SELECT status FROM applications WHERE id=$1', [input.applicationId]);
+  if (!app.rows[0]) return { ok: false, reason: 'APPLICATION_NOT_FOUND' };
+  if (GATED.includes(app.rows[0].status)) return { ok: false, reason: 'OWNER_GATE_BLOCKS_OCR' };
+  const source = await ctx.pool.query<{ contact_id: string }>(`SELECT i.contact_id FROM documents d JOIN inbound_messages i ON i.id=d.source_message_id WHERE d.id=$1 AND d.application_id=$2`, [input.documentId,input.applicationId]);
+  if (!source.rows[0]) throw new Error('STAGING_CONTACT_REQUIRED');
+  const reservation = await reserveStaging(ctx.pool, ctx.quota.root, ctx.quota.limits, {
+    contactId: source.rows[0].contact_id, bytes: 32 * 1024 ** 2 + 28,
+    key: `drafts/${input.applicationId}/${input.documentId}/${randomUUID()}/ocr.json`,
+  });
+  try {
+    const result = await runExtractionCore(ctx, input, reservation);
+    if (!result.extractionId) await releaseStaging(ctx.pool, reservation.id);
+    return result;
+  } catch (error) {
+    // Release unused derivative disk quota only. Keep the charge if bytes may have been
+    // written before a failed/ambiguous finalization; never touch a financial hold.
+    if (!await ctx.storage.exists(reservation.key)) await releaseStaging(ctx.pool, reservation.id);
+    throw error;
+  }
+}
+
+async function runExtractionCore(ctx: ExtractContext, input: ExtractInput, reservation?: { id: string; key: string }): Promise<ExtractOutcome> {
   const app = await ctx.pool.query<{ status: string }>(
     'SELECT status FROM applications WHERE id=$1', [input.applicationId],
   );
@@ -57,6 +84,7 @@ export async function runExtraction(ctx: ExtractContext, input: ExtractInput): P
   let ocrVersion = 'file-only';
   let pageCount = 1;
   let ocrStagingKey: string | null = null;
+  let ocrBytes: Buffer | null = null;
   let inputTokens: number | null = null;
   let outputTokens: number | null = null;
 
@@ -84,8 +112,9 @@ export async function runExtraction(ctx: ExtractContext, input: ExtractInput): P
     pageCount = ocr.pages.length;
 
     const revision = (input.previousRevision ?? 0) + 1;
-    ocrStagingKey = `drafts/${input.applicationId}/${input.documentId}/${revision}/ocr.json`;
-    await ctx.storage.put(ocrStagingKey, Buffer.from(JSON.stringify(ocr), 'utf8'), ctx.storageKey);
+    ocrStagingKey = reservation?.key ?? `drafts/${input.applicationId}/${input.documentId}/${revision}/ocr.json`;
+    ocrBytes = Buffer.from(JSON.stringify(ocr), 'utf8');
+    if (ocrBytes.length > 32 * 1024 ** 2) throw new Error('OCR_STAGING_OVERSIZE');
 
     // Classify against active checklist if documentType was not supplied yet.
     if (resolvedType === null || resolvedType === 'UNKNOWN') {
@@ -139,12 +168,23 @@ export async function runExtraction(ctx: ExtractContext, input: ExtractInput): P
 
   const revision = (input.previousRevision ?? 0) + 1;
   const extractionId = `ext:${input.documentId}:v${revision}`;
-  await withTransaction(ctx.pool, async (client) => {
+  const commit = reservation
+    ? (work: Parameters<typeof withTransaction>[1]) => finalizeStaging(ctx.pool, reservation.id, work)
+    : (work: Parameters<typeof withTransaction>[1]) => withTransaction(ctx.pool, work);
+  await commit(async (client) => {
     const doc = await client.query<{ state: string }>(
       'SELECT state FROM documents WHERE id=$1 FOR UPDATE', [input.documentId],
     );
     if (!doc.rows[0] || !['STAGED', 'VALIDATED', 'RETRYABLE_ERROR', 'NEEDS_CLASSIFICATION'].includes(doc.rows[0].state)) {
       throw Object.assign(new Error('DOCUMENT_NOT_EXTRACTABLE'), { retryable: false });
+    }
+    if (ocrBytes && ocrStagingKey) {
+      if (ctx.quota) {
+        const disk = await statfs(ctx.quota.root, { bigint: true });
+        const pending = await client.query<{ bytes: string }>("SELECT COALESCE(sum(reserved_bytes),0)::text AS bytes FROM staging_reservations WHERE state='PENDING'");
+        if (disk.bavail * disk.bsize < BigInt(ctx.quota.limits.minFreeBytes) + BigInt(pending.rows[0]!.bytes)) throw new Error('STAGING_DISK_RESERVE');
+      }
+      await ctx.storage.put(ocrStagingKey, ocrBytes, ctx.storageKey);
     }
     await client.query(
       `INSERT INTO extractions
@@ -154,6 +194,7 @@ export async function runExtraction(ctx: ExtractContext, input: ExtractInput): P
       [extractionId, input.documentId, revision, schemaVersion,
         ocrVersion, ctx.ai.modelId, ocrStagingKey, pageCount, inputTokens, outputTokens, ctx.now],
     );
+    await client.query('UPDATE extractions SET cipher_warnings=$2 WHERE id=$1', [extractionId, encryptField(JSON.stringify(warnings), fieldKey, 1)]);
     for (const [key, field] of Object.entries(fields)) {
       await client.query(
         `INSERT INTO field_candidates

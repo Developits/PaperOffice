@@ -4,11 +4,14 @@ import type { StagingStorage } from '../adapters/storage.js';
 import { documentUrlHeader, isProtectedHeader } from '../adapters/google.mock.js';
 import type { DrivePort, SheetsPort } from '../adapters/google-port.js';
 import type { Locale, RequirementStatus } from '../domain/enums.js';
+import { ownerForCode } from '../domain/owners.js';
+import type { OwnerSheets } from '../runtime/owner-sheets.js';
 import {
   buildDriveFilename, driveFileUrl, driveFolderUrl,
   fieldKeyToSheetHeader, sheetHeaderToFieldKey,
 } from '../domain/sheet-mapping.js';
 import { decryptField, encryptField } from '../security/encryption.js';
+import { redactError } from '../security/redaction.js';
 import { withTransaction, queryOne } from '../repositories/db.js';
 import { reserveSheetRow, enqueueOutboxMessage } from '../repositories/records.js';
 import { reconcileRow } from '../conversation/reconcile.js';
@@ -17,6 +20,7 @@ import { requiredContactFieldsComplete } from '../conversation/contact-fields.js
 import { askContactFieldMessage, completionMessage } from '../conversation/i18n.js';
 
 export interface SyncContext {
+  readonly ownerSheets?: OwnerSheets;
   readonly pool: Pool;
   readonly storage: StagingStorage;
   readonly storageKey: Buffer;
@@ -73,14 +77,25 @@ interface Preconditions {
   docRevision: number;
 }
 
-async function setCheckpoint(client: PoolClient, id: string, checkpoint: string): Promise<void> {
-  await client.query('UPDATE sync_jobs SET checkpoint=$2, updated_at=now() WHERE id=$1', [id, checkpoint]);
+async function setCheckpoint(
+  client: PoolClient,
+  id: string,
+  leaseToken: string,
+  checkpoint: string,
+): Promise<void> {
+  const res = await client.query(
+    `UPDATE sync_jobs SET checkpoint=$3, lease_until=now() + interval '60 seconds', updated_at=now()
+     WHERE id=$1 AND lease_token=$2 AND state='RUNNING'`,
+    [id, leaseToken, checkpoint],
+  );
+  if ((res.rowCount ?? 0) === 0) throw new Error('SYNC_LEASE_LOST');
 }
 
 async function requirePreconditions(
   client: PoolClient,
   input: SyncInput,
   fieldKey: Buffer,
+  context: Pick<SyncContext, 'spreadsheetId' | 'sheetTabId' | 'ownerSheets'>,
 ): Promise<Preconditions | null> {
   const confirmation = await queryOne<{ status: string }>(
     client, 'SELECT status FROM confirmations WHERE id=$1', [input.confirmationId],
@@ -88,15 +103,15 @@ async function requirePreconditions(
   if (confirmation?.status !== 'CONFIRMED') return null;
 
   const app = await queryOne<{
-    status: string; student_id: string | null; owner_id: string | null;
+    status: string; student_id: string | null; owner_id: string | null; owner_approved_at: string | null;
     current_country: string | null; degree: string | null; visa_type: string | null; locale: Locale;
   }>(
     client,
-    `SELECT status, student_id, owner_id, current_country, degree, visa_type, locale
+    `SELECT status, student_id, owner_id, owner_approved_at, current_country, degree, visa_type, locale
      FROM applications WHERE id=$1`,
     [input.applicationId],
   );
-  if (!app || app.student_id === null || app.owner_id === null
+  if (!app || app.student_id === null || app.owner_id === null || app.owner_approved_at === null
       || !['PASSPORT_SYNCING', 'COLLECTING', 'COMPLETE'].includes(app.status)) {
     return null;
   }
@@ -112,12 +127,25 @@ async function requirePreconditions(
   }
 
   const owner = await queryOne<{ code: string; drive_root_id: string }>(
-    client, 'SELECT code, drive_root_id FROM owners WHERE id=$1', [app.owner_id],
+    client, 'SELECT code, drive_root_id FROM owners WHERE id=$1 AND active=1', [app.owner_id],
   );
   const student = await queryOne<{ cipher_confirmed_full_name: string }>(
     client, 'SELECT cipher_confirmed_full_name FROM students WHERE id=$1', [app.student_id],
   );
-  if (!owner || !student) return null;
+  if (!owner || !student || ownerForCode(owner.code) === null || !owner.drive_root_id.trim()) return null;
+  const code = ownerForCode(owner.code)!;
+  const destination = context.ownerSheets ? context.ownerSheets[code] : context;
+  if (!destination || !destination.spreadsheetId.trim() || !destination.sheetTabId.trim()) return null;
+
+  // A changed destination needs explicit migration, never reuse an unrelated row/folder receipt.
+  const routeConflict = await queryOne<{ conflict: boolean }>(client,
+    `SELECT EXISTS (SELECT 1 FROM sheet_rows WHERE student_id=$1
+       AND (spreadsheet_id<>$2 OR sheet_tab_id<>$3))
+       OR EXISTS (SELECT 1 FROM drive_folders WHERE student_id=$1
+       AND (owner_id<>$4 OR parent_drive_id IS DISTINCT FROM $5))
+       OR EXISTS (SELECT 1 FROM owners WHERE id<>$4 AND drive_root_id=$5 AND active=1) AS conflict`,
+    [app.student_id, destination.spreadsheetId, destination.sheetTabId, app.owner_id, owner.drive_root_id]);
+  if (routeConflict?.conflict) return null;
 
   let stagingKey: string | null = null;
   let mimeType: string | null = null;
@@ -191,7 +219,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
   if (!claimed) return { ok: false, reason: 'NOT_CLAIMABLE', checkpoint: 'NONE' };
   if (claimed.state === 'SUCCEEDED') return { ok: true, checkpoint: 'SHEET_VERIFIED' };
 
-  const pre = await withTransaction(ctx.pool, (client) => requirePreconditions(client, input, ctx.fieldKey));
+  const pre = await withTransaction(ctx.pool, (client) => requirePreconditions(client, input, ctx.fieldKey, ctx));
   if (!pre) {
     await ctx.pool.query(
       `UPDATE sync_jobs SET state='REVIEW', updated_at=now() WHERE id=$1`, [input.syncJobId],
@@ -199,6 +227,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
     return { ok: false, reason: 'PRECONDITION_FAILED', checkpoint: claimed.checkpoint };
   }
 
+  if (ctx.ownerSheets) ctx = { ...ctx, ...ctx.ownerSheets[ownerForCode(pre.ownerCode)!] };
   let checkpoint = claimed.checkpoint;
   try {
     let fileId: string | null = null;
@@ -235,7 +264,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
           [`folder:${pre.studentId}`, resolved.folderKey, pre.ownerId, pre.country, pre.studentId,
             pre.ownerDriveRootId, resolved.folderId, ctx.now],
         );
-        await setCheckpoint(client, input.syncJobId, 'FOLDER_READY');
+        await setCheckpoint(client, input.syncJobId, leaseToken, 'FOLDER_READY');
       });
       checkpoint = 'FOLDER_READY';
     }
@@ -288,7 +317,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
           `UPDATE document_parts SET drive_file_id=$2 WHERE document_id=$1 AND part_code=$3`,
           [input.documentId, uploaded.id, pre.partCode],
         );
-        await setCheckpoint(client, input.syncJobId, 'UPLOAD_VERIFIED');
+        await setCheckpoint(client, input.syncJobId, leaseToken, 'UPLOAD_VERIFIED');
       });
       fileId = uploaded.id;
       checkpoint = 'UPLOAD_VERIFIED';
@@ -416,9 +445,14 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
       }
 
       await ctx.sheets.updateCells(rowNumber, result.writes);
-      for (const [key, value] of Object.entries(result.writes)) {
-        const readBack = await ctx.sheets.readBack(rowNumber, key);
-        if (readBack !== value) throw new Error('SHEET_READBACK_MISMATCH');
+      const writeEntries = Object.entries(result.writes);
+      if (writeEntries.length > 0) {
+        // Single row readback avoids N+1 Google Sheets API GET calls and 429 quota exhaustion.
+        const verifiedRow = await ctx.sheets.readRow(rowNumber);
+        for (const [key, value] of writeEntries) {
+          const readBack = verifiedRow?.get(key) ?? null;
+          if (readBack !== value) throw new Error('SHEET_READBACK_MISMATCH');
+        }
       }
 
       await withTransaction(ctx.pool, async (client) => {
@@ -487,8 +521,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
               );
               const have = new Set(savedParts.rows.map((p) => p.part_code.toUpperCase()));
               const allPresent = requiredParts.every((part) => have.has(part.toUpperCase()));
-              // If uploaded as SINGLE (legacy single-part test or combined confirmed scan), treat as SAVED.
-              nextReqStatus = allPresent || have.has('SINGLE') ? 'SAVED' : 'PARTIAL';
+              nextReqStatus = allPresent ? 'SAVED' : 'PARTIAL';
             }
             await client.query(
               `UPDATE requirements SET status=$2 WHERE id=$1`,
@@ -497,11 +530,13 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
           }
         }
 
-        await client.query(
+        const finalized = await client.query(
           `UPDATE sync_jobs SET state='SUCCEEDED', checkpoint='SHEET_VERIFIED',
-             lease_token=NULL, lease_until=NULL, updated_at=now() WHERE id=$1`,
-          [input.syncJobId],
+             lease_token=NULL, lease_until=NULL, updated_at=now()
+           WHERE id=$1 AND lease_token=$2 AND state='RUNNING'`,
+          [input.syncJobId, leaseToken],
         );
+        if ((finalized.rowCount ?? 0) === 0) throw new Error('SYNC_LEASE_LOST');
 
         const authorizedContact = await queryOne<{ contact_id: string }>(
           client,
@@ -587,13 +622,14 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
 
     return { ok: true, checkpoint, ...(fileId !== null ? { fileId } : {}) };
   } catch (error) {
+    const safeError = redactError(error).slice(0, 100);
     await ctx.pool.query(
       `UPDATE sync_jobs SET state='RETRY', checkpoint=$2, lease_token=NULL, lease_until=NULL,
          next_attempt_at=now() + interval '5 seconds', last_error_code=$3, updated_at=now()
-       WHERE id=$1`,
-      [input.syncJobId, checkpoint, (error as Error).message.slice(0, 100)],
+       WHERE id=$1 AND lease_token=$4 AND state='RUNNING'`,
+      [input.syncJobId, checkpoint, safeError, leaseToken],
     );
-    return { ok: false, reason: (error as Error).message, checkpoint };
+    return { ok: false, reason: safeError, checkpoint };
   }
 }
 

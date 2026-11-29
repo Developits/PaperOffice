@@ -2,7 +2,16 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Pool } from 'pg';
 import { hmacToken } from '../security/hmac.js';
 import { encryptField, decryptField } from '../security/encryption.js';
-import { withTransaction } from '../repositories/db.js';
+import { withTransaction, type Queryable } from '../repositories/db.js';
+
+export async function extractionWarnings(db: Queryable, extractionId: string | null, key: Buffer): Promise<string[]> {
+  if (!extractionId) return ['HISTORICAL_WARNINGS_NOT_CAPTURED'];
+  const row = (await db.query<{ cipher_warnings: string | null }>('SELECT cipher_warnings FROM extractions WHERE id=$1', [extractionId])).rows[0];
+  if (!row?.cipher_warnings) return ['HISTORICAL_WARNINGS_NOT_CAPTURED'];
+  const warnings: unknown = JSON.parse(decryptField(row.cipher_warnings, key));
+  if (!Array.isArray(warnings) || !warnings.every(w => typeof w === 'string')) throw new Error('EXTRACTION_WARNINGS_INVALID');
+  return warnings;
+}
 import { maskPassport } from '../security/redaction.js';
 
 export interface ReviewConfirmation {

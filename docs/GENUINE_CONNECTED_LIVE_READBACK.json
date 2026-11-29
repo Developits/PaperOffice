@@ -1,0 +1,329 @@
+{
+  "verifiedAt": "2026-11-27T09:14:25.887Z",
+  "outcome": "INDEPENDENT_GENUINE_CONNECTED_READBACK_PASSED",
+  "runId": "bf882abd-5bb0-48d5-a447-7611b3ebf4fd",
+  "paidRequests": 4,
+  "ocrRequests": 2,
+  "vertexRequests": 2,
+  "retries": 0,
+  "invoiceConfirmed": false,
+  "providers": [
+    {
+      "file": "ocr-95b7f2cc-28f2-46d3-961d-c4ca8d999369.json",
+      "status": 200,
+      "requestId": null,
+      "responseId": null,
+      "receivedAt": "2026-11-27T09:13:06.276Z",
+      "bodySha256": "f0476d676332afb21070d51a735a334aa705b823fafcb463779827cc7b975312",
+      "bodyBytes": 210719,
+      "pages": 1,
+      "ocrTextChars": 196,
+      "usage": null,
+      "finishReasons": null
+    },
+    {
+      "file": "ocr-fd143b48-62a3-4f45-9005-91beeb46988e.json",
+      "status": 200,
+      "requestId": null,
+      "responseId": null,
+      "receivedAt": "2026-11-27T09:13:19.279Z",
+      "bodySha256": "56f21eea16494111adc0a7bf2070067703c02e7faf65cfcfdae1b30fde002922",
+      "bodyBytes": 178515,
+      "pages": 1,
+      "ocrTextChars": 165,
+      "usage": null,
+      "finishReasons": null
+    },
+    {
+      "file": "vertex-50926324-79f0-4f09-8fef-c6dab8fb970c.json",
+      "status": 200,
+      "requestId": "okkJa4igNviNssgPsbrboAQ",
+      "responseId": "okkJa4igNviNssgPsbrboAQ",
+      "receivedAt": "2026-11-27T09:13:09.516Z",
+      "bodySha256": "c61f0acbf51e7eb69eb12b9f647d0a763ed9e9177f24f6b9d82bb645ad9e2ba6",
+      "bodyBytes": 3728,
+      "pages": null,
+      "ocrTextChars": null,
+      "usage": {
+        "promptTokenCount": 2810,
+        "candidatesTokenCount": 900,
+        "totalTokenCount": 3710,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 2810
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 900
+          }
+        ]
+      },
+      "finishReasons": [
+        "STOP"
+      ]
+    },
+    {
+      "file": "vertex-6aa1880e-6969-463e-b3b1-6a0d2e7ed339.json",
+      "status": 200,
+      "requestId": "r0kJa4voKPiNssgPsbrboAQ",
+      "responseId": "r0kJa4voKPiNssgPsbrboAQ",
+      "receivedAt": "2026-11-27T09:13:21.064Z",
+      "bodySha256": "158d8a72f88a5b4c950949a3a2ee0781d2109e3ee26bddd29724cc337491fb1b",
+      "bodyBytes": 2009,
+      "pages": null,
+      "ocrTextChars": null,
+      "usage": {
+        "promptTokenCount": 1367,
+        "candidatesTokenCount": 373,
+        "totalTokenCount": 1740,
+        "trafficType": "ON_DEMAND",
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1367
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 373
+          }
+        ]
+      },
+      "finishReasons": [
+        "STOP"
+      ]
+    }
+  ],
+  "spreadsheetUrl": "https://docs.google.com/spreadsheets/d/154U48uNhk25oqp5xDQztu1jIDwbFZTaGFArzjyC-YVI/edit#gid=187870660&range=A2",
+  "tabId": 187870660,
+  "folderUrl": "https://drive.google.com/drive/folders/1NLZbjGLSaeDk2vOJvscQX8dVHPEfaga8",
+  "studentFolder": {
+    "id": "1NLZbjGLSaeDk2vOJvscQX8dVHPEfaga8",
+    "name": "SYNTHETIC DEMO STUDENT CORRECTED",
+    "parents": [
+      "1uVS0o3R0IG_KYoAzCT208nLehU6s3p5g"
+    ]
+  },
+  "countryFolder": {
+    "id": "1uVS0o3R0IG_KYoAzCT208nLehU6s3p5g",
+    "name": "ITA",
+    "parents": [
+      "1q7C79rNxNR-I1hTHzzLFbkCgOkAirqzH"
+    ]
+  },
+  "binaries": [
+    {
+      "parents": [
+        "1NLZbjGLSaeDk2vOJvscQX8dVHPEfaga8"
+      ],
+      "size": "810",
+      "id": "1qmJVJ9ADsrpGPHUwsA4zjFW-5oucDwzz",
+      "name": "SYNTHETIC DEMO STUDENT CORRECTED - HSC Certificate.pdf",
+      "category": "HSC_CERT",
+      "sha256": "d3d13a5d437c974092f19f0d33938b0f62e524ea5dbf8e8f2f45629490765d57",
+      "bytes": 810,
+      "url": "https://drive.google.com/file/d/1qmJVJ9ADsrpGPHUwsA4zjFW-5oucDwzz/view"
+    },
+    {
+      "parents": [
+        "1NLZbjGLSaeDk2vOJvscQX8dVHPEfaga8"
+      ],
+      "size": "855",
+      "id": "11n1uIlNzpMA_eCZlD1IODej59vlQc0sa",
+      "name": "SYNTHETIC DEMO STUDENT CORRECTED - Passport.pdf",
+      "category": "PASSPORT",
+      "sha256": "5ab3f4a2e452874a28b757dc4f12e0f29705235a7c5885a442da7e34d5579da9",
+      "bytes": 855,
+      "url": "https://drive.google.com/file/d/11n1uIlNzpMA_eCZlD1IODej59vlQc0sa/view"
+    }
+  ],
+  "row": {
+    "Student UUID": "student:41f36c93-32cd-4a1d-a1cd-c0964e84db5a",
+    "Profile Revision": "1",
+    "Student ID (passport number)": "DEMO000099",
+    "Passport Issuing Country": "BGD",
+    "Owner": "Own",
+    "Current Country": "ITA",
+    "Degree Type": "MASTER",
+    "Visa Type": "ITALY_FAMILY",
+    "WhatsApp Number": "",
+    "Given Names": "SYNTHETIC DEMO",
+    "Surname": "STUDENT",
+    "Full Name": "SYNTHETIC DEMO STUDENT CORRECTED",
+    "Date of Birth": "2000-01-02",
+    "Place of Birth": "",
+    "Nationality": "BGD",
+    "Passport Issue Date": "",
+    "Passport Expiry Date": "2030-01-01",
+    "Permanent Address": "",
+    "Codice Fiscale": "",
+    "Codice Fiscale Status": "",
+    "Mobile Number": "",
+    "Email": "",
+    "Present Address": "",
+    "SSC GPA": "",
+    "SSC Grading Scale": "",
+    "SSC Passing Year": "",
+    "SSC Board/Institution": "",
+    "HSC GPA": "4.5",
+    "HSC Grading Scale": "5.00",
+    "HSC Passing Year": "2021",
+    "HSC Board/Institution": "SYNTHETIC DEMO BOARD",
+    "Bachelor GPA": "",
+    "Bachelor Grading Scale": "",
+    "Bachelor University": "",
+    "Bachelor Subject": "",
+    "Bachelor Passing Year": "",
+    "Language Test Type": "",
+    "Overall Score": "",
+    "Listening": "",
+    "Reading": "",
+    "Writing": "",
+    "Speaking": "",
+    "Test Date": "",
+    "MOI Language": "",
+    "MOI Institution": "",
+    "Applicant TRC Type": "",
+    "TRC Issuing Country": "",
+    "TRC Expiry Date": "",
+    "Applicant Visa Type": "",
+    "Visa Expiry Date": "",
+    "Asylum Proof Present": "",
+    "Drive Folder URL": "https://drive.google.com/drive/folders/1NLZbjGLSaeDk2vOJvscQX8dVHPEfaga8",
+    "Passport URL": "https://drive.google.com/file/d/11n1uIlNzpMA_eCZlD1IODej59vlQc0sa/view",
+    "HSC Certificate URL": "https://drive.google.com/file/d/1qmJVJ9ADsrpGPHUwsA4zjFW-5oucDwzz/view",
+    "HSC Transcript URL": "",
+    "SSC Certificate URL": "",
+    "SSC Transcript URL": "",
+    "Father NID URL": "",
+    "Mother NID URL": "",
+    "Own Picture URL": "",
+    "CV URL": "",
+    "IELTS/Language URL": "",
+    "MOI URL": "",
+    "Recommendations URL(s)": "",
+    "Awards URL(s)": "",
+    "Job Experience URL(s)": "",
+    "HSC Apostille URL": "",
+    "SSC Apostille URL": "",
+    "Bachelor Transcript URL": "",
+    "Bachelor Certificate URL": "",
+    "Bachelor Apostille URL": "",
+    "Applicant TRC URL(s)": "",
+    "Applicant Visa URL(s)": "",
+    "Parents TRC URL(s)": "",
+    "House Contract URL": "",
+    "Asylum Application URL": "",
+    "Mandatory Total": "",
+    "Mandatory Saved": "",
+    "Mandatory Exempt": "",
+    "Missing Mandatory": "",
+    "Pending Review": "",
+    "Missing Optional": "",
+    "Progress Percent": "",
+    "Application Status": "",
+    "Last Activity UTC": "",
+    "Last Sync UTC": "2026-11-27T09:13:01.614Z"
+  },
+  "audit": {
+    "documents": [
+      {
+        "id": "doc:e616d093-fa29-460e-b365-9a03349444df",
+        "category": "PASSPORT",
+        "state": "SAVED"
+      },
+      {
+        "id": "doc:cd3a11d9-03a0-4d06-a019-2e7c40a9caa2",
+        "category": "HSC_CERT",
+        "state": "SAVED"
+      }
+    ],
+    "extractions": [
+      {
+        "document_id": "doc:e616d093-fa29-460e-b365-9a03349444df",
+        "revisions": 1,
+        "warnings_retained": true
+      },
+      {
+        "document_id": "doc:cd3a11d9-03a0-4d06-a019-2e7c40a9caa2",
+        "revisions": 1,
+        "warnings_retained": true
+      }
+    ],
+    "confirmations": [
+      {
+        "status": "CANCELLED",
+        "count": 1
+      },
+      {
+        "status": "CONFIRMED",
+        "count": 2
+      }
+    ],
+    "sheetRows": [
+      {
+        "student_id": "student:41f36c93-32cd-4a1d-a1cd-c0964e84db5a",
+        "spreadsheet_id": "154U48uNhk25oqp5xDQztu1jIDwbFZTaGFArzjyC-YVI",
+        "row_number": 2
+      }
+    ]
+  },
+  "workflowReservations": [
+    {
+      "id": "8bdfee37-a644-4b85-9954-02be16384581",
+      "scope": "https://europe-west2-documentai.googleapis.com/v1/projects/clever-rite-515818-b7/locations/europe-west2/processors/6b43766029d02cb3:process",
+      "reserved_cents": 1,
+      "actual_cents": null
+    },
+    {
+      "id": "49079ba8-a3f4-4283-87d3-967f7d158d88",
+      "scope": "https://aiplatform.eu.rep.googleapis.com/v1/projects/clever-rite-515818-b7/locations/eu/publishers/google/models/gemini-3.1-flash-lite:generateContent",
+      "reserved_cents": 27,
+      "actual_cents": null
+    },
+    {
+      "id": "34e390b8-69a7-47b9-8f56-3b87017ce5a2",
+      "scope": "https://europe-west2-documentai.googleapis.com/v1/projects/clever-rite-515818-b7/locations/europe-west2/processors/6b43766029d02cb3:process",
+      "reserved_cents": 1,
+      "actual_cents": null
+    },
+    {
+      "id": "71d3d70c-921c-48f7-b944-62361c66fb30",
+      "scope": "https://aiplatform.eu.rep.googleapis.com/v1/projects/clever-rite-515818-b7/locations/eu/publishers/google/models/gemini-3.1-flash-lite:generateContent",
+      "reserved_cents": 27,
+      "actual_cents": null
+    }
+  ],
+  "usageTotals": {
+    "promptTokens": 4177,
+    "candidateTokens": 1273,
+    "totalTokens": 5450,
+    "thinkingTokensReported": 0,
+    "thinkingFieldPresent": false
+  },
+  "ledger": {
+    "monthlyLimitCents": 156,
+    "heldCents": 156,
+    "spentCents": 0,
+    "priorRunHeldCents": 100,
+    "newRunHeldCents": 56,
+    "monthlyRemainingCents": 0,
+    "newRunRemainingCents": 0,
+    "invoiceConfirmed": false
+  },
+  "boundaries": [
+    "Synthetic one-page PDFs",
+    "Fixture staging/scanner admission",
+    "Recorded WhatsApp, no transmission",
+    "Real production OCR and Vertex adapters",
+    "Real inbound confirmation/admin handlers and durable sync processor",
+    "Real DEMO Drive/Sheets writes and independent readback",
+    "No real webhook, scanner/worker deployment or public-intake acceptance",
+    "P5.6 cleanup test not performed; artifacts retained for review"
+  ]
+}

@@ -26,7 +26,7 @@ const app = createApp({
   adminAllowlist,
 });
 
-const server = serve({ fetch: app.fetch, port: config.PORT }, (info) => {
+const server = serve({ fetch: app.fetch, hostname: config.API_BIND_HOST, port: config.PORT }, (info) => {
   console.log(
     `PaperOffice listening on http://localhost:${info.port} `
     + `(environment=${config.ENVIRONMENT}, mode=${config.PROVIDER_MODE}, whatsapp=${config.WHATSAPP_PROVIDER})`,

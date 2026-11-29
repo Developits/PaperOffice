@@ -1,0 +1,23 @@
+#!/usr/local/bin/node
+// Private Unix socket + INSTREAM: the daemon never opens client file paths.
+import { openSync, readSync, closeSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+try {
+  // Use signed database header time, never filesystem mtime. Reject future dates.
+  let header;
+  for (const ext of ['cld', 'cvd']) {
+    try {
+      const fd = openSync(`/var/lib/clamav/daily.${ext}`, 'r');
+      try { const bytes = Buffer.alloc(512); readSync(fd, bytes, 0, 512, 0); header = bytes.toString('ascii'); }
+      finally { closeSync(fd); }
+      break;
+    } catch {}
+  }
+  const epoch = Number(header?.trim().split(':')[8]);
+  const age = Date.now() / 1000 - epoch;
+  if (!Number.isFinite(epoch) || epoch <= 0 || age < -3600 || age > 7 * 86400) process.exit(2);
+  const result = spawnSync('/usr/bin/clamdscan.real', ['--config-file=/etc/clamav/clamd.conf', '--stream', ...process.argv.slice(2)], {
+    stdio: 'inherit', timeout: 19000, env: { PATH: '/usr/bin:/bin', TMPDIR: '/scratch' },
+  });
+  process.exit(result.status ?? 2);
+} catch { process.exit(2); }

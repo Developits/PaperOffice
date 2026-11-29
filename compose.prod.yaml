@@ -1,28 +1,62 @@
-# Production template (Bangladesh deployment; P0.2/P0.3 waived by owner 2026-11-21).
-# Mount read-only secret files (0600) and set PROVIDER_MODE=live in .env.
+# Production template sized for a dedicated 2 vCPU / 4 GB (3.73 GiB) RAM / 40 GB NVMe VPS.
+# Mount read-only secret files (0600), add 2-4 GiB host swap, and set PROVIDER_MODE=live in .env.
 services:
+  postgres:
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=64MB"
+      - "-c"
+      - "work_mem=2MB"
+      - "-c"
+      - "effective_cache_size=192MB"
+      - "-c"
+      - "max_connections=40"
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
   api:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    cpus: 0.5
+    pids_limit: 64
     environment:
       ENVIRONMENT: production
       PROVIDER_MODE: "${PROVIDER_MODE:-live}"
       DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 1G
+      NODE_OPTIONS: "--max-old-space-size=128"
   worker:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    cpus: 0.75
+    pids_limit: 64
     environment:
       ENVIRONMENT: production
       PROVIDER_MODE: "${PROVIDER_MODE:-live}"
       DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"
-    deploy:
-      resources:
-        limits:
-          cpus: "1.5"
-          memory: 1536M
+      OCR_GLOBAL_CONCURRENCY: "${OCR_GLOBAL_CONCURRENCY:-1}"
+      SCAN_CONCURRENCY: "${SCAN_CONCURRENCY:-1}"
+      NODE_OPTIONS: "--max-old-space-size=256"
   scheduler:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    cpus: 0.25
+    pids_limit: 64
     environment:
       ENVIRONMENT: production
       PROVIDER_MODE: "${PROVIDER_MODE:-live}"
       DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"
+      NODE_OPTIONS: "--max-old-space-size=128"
+  caddy:
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 96m
+    cpus: 0.25
+    pids_limit: 64

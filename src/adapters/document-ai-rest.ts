@@ -1,8 +1,12 @@
 import { requestJson, type RetryOptions } from './http.js';
 import type { TokenProvider } from './google-auth.js';
 import type { OcrPage, OcrProvider, OcrResult } from './document-ai.js';
+import type { FinancialGuard } from '../security/financial-guard.js';
+import type { FileScanner } from '../security/scanner.js';
 
 export interface DocumentAiConfig {
+  readonly financialGuard?: FinancialGuard;
+  readonly preflightScanner?: FileScanner;
   readonly baseUrl: string;
   readonly projectId: string;
   readonly location: string;
@@ -89,16 +93,27 @@ export class DocumentAiRest implements OcrProvider {
   }
 
   async process(bytes: Buffer, mimeType: string): Promise<OcrResult> {
+    const guard = this.config.financialGuard;
+    if (!guard) throw new Error('FINANCIAL_GUARD_REQUIRED');
     const max = this.config.maxBytes ?? 15 * 1024 * 1024;
     if (bytes.length > max) throw new Error('DOCUMENT_TOO_LARGE_FOR_ONLINE_OCR');
+    if (!this.config.preflightScanner || (await this.config.preflightScanner.scan(bytes, mimeType)).status !== 'PASSED') throw new Error('FINANCIAL_PAGE_BOUND_UNVERIFIED');
+    const url = `${this.config.baseUrl}/v1/${this.processorPath}`;
+    const body = JSON.stringify({ rawDocument: { content: bytes.toString('base64'), mimeType } });
+    const bounds = { requestBytes: Buffer.byteLength(body), pages: this.config.maxPages ?? 15, outputTokens: 0 };
+    guard.quote(url, bounds);
     const token = await this.config.tokens.getToken();
     const response = await requestJson<ProcessResponse>({
-      url: `${this.config.baseUrl}/v1/${this.processorPath}`,
+      url,
+      authorizeAttempt: async () => {
+        await guard.authorize(url, bounds);
+        // Recheck file/expiry after any database admission wait; retain the hold on denial.
+        await this.config.tokens.validateToken?.(token);
+      },
+      redirect: 'error',
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        rawDocument: { content: bytes.toString('base64'), mimeType },
-      }),
+      body,
       timeoutMs: this.config.timeoutMs ?? 60_000,
     }, this.options);
 
@@ -107,7 +122,10 @@ export class DocumentAiRest implements OcrProvider {
     const fullText = document.text ?? '';
     const rawPages = document.pages ?? [];
     const maxPages = this.config.maxPages ?? 15;
-    if (rawPages.length > maxPages) throw new Error('DOCUMENT_TOO_MANY_PAGES_FOR_ONLINE_OCR');
+    if (rawPages.length > maxPages) {
+      await guard.freeze();
+      throw new Error('DOCUMENT_TOO_MANY_PAGES_FOR_ONLINE_OCR');
+    }
 
     const pages: OcrPage[] = rawPages.map((page, index) => ({
       pageNumber: page.pageNumber ?? index + 1,

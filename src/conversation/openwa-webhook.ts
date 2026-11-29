@@ -1,8 +1,12 @@
 import { z } from 'zod';
+import { canonicalPilotAddress } from '../security/live-pilot.js';
 import { verifyWebhookSignature } from '../security/signature.js';
 import type { MessageType, NormalizedEvent } from './webhook.js';
 
 export interface ExpectedOpenWaSession {
+  readonly strictPhoneIdentity?: boolean;
+  /** Trusted operator configuration populated only from authenticated provider mapping, never vCard content. */
+  readonly verifiedLidBindings?: Readonly<Record<string, string>>;
   readonly sessionId?: string;
 }
 
@@ -51,11 +55,12 @@ export function verifyOpenWaWebhookSignature(
 
 const envelopeSchema = z.object({
   event: z.string().min(1),
-  timestamp: z.string().nullish(),
+  timestamp: z.union([z.string(), z.number()]).nullish(),
   sessionId: z.string().min(1),
   idempotencyKey: z.string().nullish(),
   deliveryId: z.string().nullish(),
-  data: z.unknown(),
+  data: z.unknown().optional(),
+  payload: z.unknown().optional(),
 }).passthrough();
 
 const mediaSchema = z.object({
@@ -76,10 +81,15 @@ const messageSchema = z.object({
   timestamp: z.union([z.number(), z.string()]).nullish(),
   fromMe: z.boolean().nullish(),
   isGroup: z.boolean().nullish(),
+  isGroupMsg: z.boolean().nullish(),
   kind: z.string().nullish(),
   isLidSender: z.boolean().nullish(),
   senderPhone: z.string().nullish(),
   media: mediaSchema.nullish(),
+  isMedia: z.boolean().nullish(),
+  mimetype: z.string().nullish(),
+  filename: z.string().nullish(),
+  caption: z.string().nullish(),
   button: z.object({
     id: z.string().min(1),
     text: z.string().nullish(),
@@ -110,7 +120,7 @@ function addressOf(message: z.infer<typeof messageSchema>): string {
 }
 
 function isNonIndividual(message: z.infer<typeof messageSchema>, chatId: string): boolean {
-  if (message.isGroup === true) return true;
+  if (message.isGroup === true || message.isGroupMsg === true) return true;
   if (message.kind !== undefined && message.kind !== null
       && ['group', 'channel', 'status', 'broadcast'].includes(message.kind)) return true;
   return chatId.endsWith('@g.us') || chatId === 'status@broadcast'
@@ -120,13 +130,31 @@ function isNonIndividual(message: z.infer<typeof messageSchema>, chatId: string)
 function normalizeMessage(
   message: z.infer<typeof messageSchema>,
   fallbackTimestamp: string,
+  strictPhoneIdentity = false,
+  verifiedLidBindings: Readonly<Record<string, string>> = {},
 ): NormalizedEvent | null {
   if (message.fromMe === true) return null;
 
   const chatId = message.chatId ?? message.from;
   if (isNonIndividual(message, chatId)) return null;
 
-  const from = addressOf(message);
+  let from = addressOf(message);
+  if (strictPhoneIdentity) {
+    const identifiers = [message.from, message.chatId, message.senderPhone]
+      .filter((value): value is string => value !== undefined && value !== null);
+    const phones = identifiers.map((value) => {
+      const binding = Object.hasOwn(verifiedLidBindings, value) ? verifiedLidBindings[value] : undefined;
+      return canonicalPilotAddress(value) ?? (binding === undefined ? null : canonicalPilotAddress(binding));
+    });
+    // Privacy identifiers cannot be mixed across different chats, even with a binding.
+    if (new Set(identifiers.filter((value) => /^[0-9]+@lid$/.test(value))).size > 1) return null;
+    // Resolve only via explicit senderPhone or operator-verified provider mapping;
+    // every phone-keyed identifier and configured binding must agree.
+    if (identifiers.some((value, index) => phones[index] === null && !/^[0-9]+@lid$/.test(value))) return null;
+    const known = phones.filter((value): value is string => value !== null);
+    if (known.length === 0 || new Set(known).size !== 1) return null;
+    from = known[0]!;
+  }
   if (from.length === 0) return null;
 
   const timestamp = String(message.timestamp ?? fallbackTimestamp);
@@ -139,7 +167,7 @@ function normalizeMessage(
   let mimeType: string | undefined;
   let caption: string | undefined;
 
-  if (message.type === 'text') {
+  if (message.type === 'text' || message.type === 'chat') {
     type = 'text';
     text = body;
   } else if (message.type === 'button') {
@@ -148,15 +176,15 @@ function normalizeMessage(
       buttonId = message.button.id;
       text = message.button.text ?? body;
     }
-  } else if ((message.type === 'image' || message.type === 'document') && message.media !== undefined
-      && message.media !== null) {
-    // Without a media block the gateway holds no bytes to fetch, so do not create a
-    // document row that can never be staged.
+  } else if ((message.type === 'image' || message.type === 'document')
+      && (message.isMedia === true || message.media != null)) {
+    // v5 serializes isMedia/mimetype/filename at top level. The legacy custom
+    // gateway used a nested media block; retain that contract without storing keys/bytes.
     type = message.type === 'image' ? 'image' : 'document';
     mediaId = encodeOpenWaMediaId(chatId, message.id);
-    mimeType = message.media.mimetype ?? undefined;
-    caption = body.length > 0 ? body : undefined;
-    if (type === 'document') filename = message.media.filename ?? undefined;
+    mimeType = message.media?.mimetype ?? message.mimetype ?? undefined;
+    caption = message.isMedia === true ? message.caption ?? undefined : body.length > 0 ? body : undefined;
+    if (type === 'document') filename = message.media?.filename ?? message.filename ?? undefined;
   }
 
   return {
@@ -207,14 +235,15 @@ export function normalizeOpenWaWebhook(
     return { accepted: false, events: [], reason: 'WRONG_SESSION' };
   }
 
-  const fallbackTimestamp = envelope.timestamp ?? String(Date.now());
+  const fallbackTimestamp = String(envelope.timestamp ?? Date.now());
 
   if (envelope.event === 'message.received') {
-    const message = messageSchema.safeParse(envelope.data);
+    const payload = envelope.payload as { message?: unknown } | undefined;
+    const message = messageSchema.safeParse(payload !== undefined ? payload?.message : envelope.data);
     if (!message.success) {
       return { accepted: false, events: [], reason: 'INVALID_PAYLOAD' };
     }
-    const normalized = normalizeMessage(message.data, fallbackTimestamp);
+    const normalized = normalizeMessage(message.data, fallbackTimestamp, expected.strictPhoneIdentity, expected.verifiedLidBindings);
     return normalized === null
       ? { accepted: true, events: [], ignoredEvent: 'NON_ACTIONABLE_MESSAGE' }
       : { accepted: true, events: [normalized] };

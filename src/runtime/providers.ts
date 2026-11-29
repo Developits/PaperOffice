@@ -1,10 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import type { Config } from '../config.js';
 import { parseCsv } from '../config.js';
+import { disabledMedia, disabledOcr, disabledAi, disabledDrive, disabledSheets } from './disabled.js';
 import type { WhatsAppGateway } from '../adapters/whatsapp.js';
 import { RecordingWhatsappGateway } from '../adapters/whatsapp.js';
 import { GupshupWhatsappGateway } from '../adapters/gupshup-rest.js';
 import { OpenWaWhatsappGateway } from '../adapters/openwa-rest.js';
+import { OpenWaDeveloperMediaProvider, OpenWaV5MediaProvider } from '../adapters/openwa-developer-media.js';
 import { MetaWhatsappGateway } from '../adapters/whatsapp-rest.js';
 import type { MediaProvider } from '../adapters/media.js';
 import { MockMediaProvider } from '../adapters/media.js';
@@ -13,21 +15,26 @@ import { MockDocumentAi } from '../adapters/document-ai.js';
 import { DocumentAiRest } from '../adapters/document-ai-rest.js';
 import type { ExtractionProvider } from '../adapters/vertex-ai.js';
 import { MockVertexAi } from '../adapters/vertex-ai.js';
-import { VertexAiRest } from '../adapters/vertex-ai-rest.js';
+import { VertexAiRest, vertexEndpoint } from '../adapters/vertex-ai-rest.js';
 import type { DrivePort, SheetsPort } from '../adapters/google-port.js';
 import { MockDriveAdapter, MockSheetsAdapter } from '../adapters/google.mock.js';
 import { DriveRestAdapter } from '../adapters/drive-rest.js';
 import { SheetsRestAdapter } from '../adapters/sheets-rest.js';
+import { buildOwnerSheets, type OwnerSheets } from './owner-sheets.js';
 import {
   loadServiceAccountProvider, RefreshTokenProvider, type TokenProvider,
 } from '../adapters/google-auth.js';
 import type { StagingStorage } from '../adapters/storage.js';
 import { EncryptedFilesystemStorage } from '../adapters/storage.encrypted.js';
 import type { FileScanner } from '../security/scanner.js';
+import { IsolatedScanner } from '../security/isolated-scanner.js';
 import { NativeScanner } from '../security/scanner.js';
 import { MockScanner } from '../security/scanner.mock.js';
+import type { Pool } from 'pg';
+import { FinancialGuard } from '../security/financial-guard.js';
 
 export interface RuntimeProviders {
+  readonly ownerSheets?: OwnerSheets;
   readonly whatsapp: WhatsAppGateway;
   readonly media: MediaProvider;
   readonly ocr: OcrProvider;
@@ -44,10 +51,12 @@ const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
 ] as const;
 
-export async function buildRuntimeProviders(config: Config): Promise<RuntimeProviders> {
+export async function buildRuntimeProviders(config: Config, pool?: Pool): Promise<RuntimeProviders> {
   const storage = new EncryptedFilesystemStorage(config.TEMP_STORAGE_ROOT);
   const scanner: FileScanner = config.SCANNER_MODE === 'native'
-    ? new NativeScanner()
+    ? (config.SCANNER_SOCKET_PATH
+      ? new IsolatedScanner({ socketPath: config.SCANNER_SOCKET_PATH, maxBytes: config.MAX_FILE_BYTES, maxPages: config.MAX_PAGES })
+      : new NativeScanner({ maxBytes: config.MAX_FILE_BYTES, maxPages: config.MAX_PAGES }))
     : new MockScanner();
 
   if (config.PROVIDER_MODE !== 'live') {
@@ -76,7 +85,17 @@ export async function buildRuntimeProviders(config: Config): Promise<RuntimeProv
       timeoutMs: config.OPENWA_TIMEOUT_MS,
     });
     whatsapp = openwa;
-    media = openwa;
+    media = config.OPENWA_MEDIA_MODE === 'production-v5'
+      ? new OpenWaV5MediaProvider({
+        baseUrl: config.OPENWA_BASE_URL,
+        apiKey: config.OPENWA_API_KEY,
+        sessionId: config.OPENWA_SESSION_ID,
+        timeoutMs: config.OPENWA_TIMEOUT_MS,
+        ...(config.LIVE_PILOT_WA_ALLOWLIST
+          ? { allowedChatIds: parseCsv(config.LIVE_PILOT_WA_ALLOWLIST).map((phone) => `${phone}@c.us`) }
+          : {}),
+      })
+      : openwa;
   } else if (config.WHATSAPP_PROVIDER === 'gupshup') {
     const allowedHosts = parseCsv(config.GUPSHUP_ALLOWED_MEDIA_HOSTS);
     const gupshup = new GupshupWhatsappGateway({
@@ -103,9 +122,28 @@ export async function buildRuntimeProviders(config: Config): Promise<RuntimeProv
     media = meta;
   }
 
+  if (config.LIVE_MESSAGING_ONLY) {
+    return { whatsapp, media: disabledMedia, ocr: disabledOcr, ai: disabledAi,
+      drive: disabledDrive, sheets: disabledSheets, scanner, storage };
+  }
+
+  if (config.OPENWA_MEDIA_MODE === 'developer-staging') {
+    media = new OpenWaDeveloperMediaProvider({
+      baseUrl: config.OPENWA_BASE_URL, apiKey: config.OPENWA_API_KEY,
+      sessionId: config.OPENWA_SESSION_ID, timeoutMs: config.OPENWA_TIMEOUT_MS,
+      allowedChatIds: parseCsv(config.LIVE_PILOT_WA_ALLOWLIST).map((phone) => `${phone}@c.us`),
+    });
+    return { whatsapp, media, ocr: disabledOcr, ai: disabledAi,
+      drive: disabledDrive, sheets: disabledSheets, scanner, storage };
+  }
+
   if (config.GOOGLE_APPLICATION_CREDENTIALS_FILE.length === 0) {
     throw new Error('GOOGLE_APPLICATION_CREDENTIALS_FILE_REQUIRED_FOR_LIVE_MODE');
   }
+  // No mode switch can downgrade full-live paid paths to monthly-only accounting.
+  if (!config.PAID_RUN_AUTHORIZATION_ID) throw new Error('FINANCIAL_RUN_REQUIRED');
+  if (!pool) throw new Error('FINANCIAL_DATABASE_REQUIRED');
+  const financialGuard = new FinancialGuard(pool, JSON.parse(config.PAID_TRUSTED_QUOTES_JSON), config.PAID_MONTHLY_EUR_CENTS, config.PAID_RUN_AUTHORIZATION_ID);
   const cloudTokens = await loadServiceAccountProvider(
     config.GOOGLE_APPLICATION_CREDENTIALS_FILE,
     CLOUD_SCOPES,
@@ -129,6 +167,8 @@ export async function buildRuntimeProviders(config: Config): Promise<RuntimeProv
 
   const docAiBase = `https://${config.DOCUMENT_AI_LOCATION}-documentai.googleapis.com`;
   const ocr = new DocumentAiRest({
+    financialGuard,
+    preflightScanner: scanner,
     baseUrl: docAiBase,
     projectId: config.GCP_PROJECT_ID,
     location: config.DOCUMENT_AI_LOCATION,
@@ -141,8 +181,10 @@ export async function buildRuntimeProviders(config: Config): Promise<RuntimeProv
     maxPages: config.MAX_PAGES,
   });
 
-  const vertexBase = `https://${config.VERTEX_LOCATION}-aiplatform.googleapis.com`;
+  const vertexBase = vertexEndpoint(config.VERTEX_LOCATION);
   const ai = new VertexAiRest({
+    financialGuard,
+    maxOutputTokens: config.VERTEX_MAX_OUTPUT_TOKENS,
     baseUrl: vertexBase,
     projectId: config.GCP_PROJECT_ID,
     location: config.VERTEX_LOCATION,
@@ -163,5 +205,6 @@ export async function buildRuntimeProviders(config: Config): Promise<RuntimeProv
     tokens: workspaceTokens,
   });
 
-  return { whatsapp, media, ocr, ai, drive, sheets, scanner, storage };
+  const ownerSheets = buildOwnerSheets(config.OWNER_SHEETS_ROUTES_JSON, workspaceTokens);
+  return { whatsapp, media, ocr, ai, drive, sheets, ownerSheets, scanner, storage };
 }

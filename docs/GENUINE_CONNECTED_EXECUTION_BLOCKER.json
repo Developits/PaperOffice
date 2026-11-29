@@ -1,0 +1,45 @@
+{
+  "checkedAt": "2026-11-27T09:07:02Z",
+  "outcome": "BLOCKED_BEFORE_AUTH_OR_PAID_TRANSMISSION",
+  "approval": {
+    "source": "delegated user instruction: user explicitly approved additional €0.56 total via clarify",
+    "additionalCents": 56,
+    "ocrPages": 2,
+    "vertexCalls": 2,
+    "retries": 0,
+    "scope": "Two synthetic one-page OCR calls at clever-rite-515818-b7/europe-west2/6b43766029d02cb3; two gemini-3.1-flash-lite EU calls; existing approved DEMO destinations only",
+    "authorizationProvisioned": false,
+    "approvalConsumed": false
+  },
+  "quoteExpiry": "2026-11-28T00:00:00Z",
+  "quoteExpiredAtCheck": false,
+  "ledger": {
+    "container": "paperoffice-ocr-verification-ledger-fixed",
+    "database": "ocr_verification",
+    "postgresMajor": 17,
+    "dataMount": "/var/lib/paperoffice/ocr-verification/data",
+    "runLimitConstraint": "CHECK ((limit_cents = 100))",
+    "priorRunId": "6e6146ce-1d2b-4cf9-9567-202611270001",
+    "priorRunLimitCents": 100,
+    "priorRunHeldCents": 100,
+    "priorReservationId": "1a652f7a-fa51-480a-9530-43b02e6b5cf0",
+    "priorReservationActualCents": null,
+    "period": "2026-11-01",
+    "periodLimitCents": 100,
+    "periodHeldCents": 100,
+    "periodSpentCents": 0,
+    "frozen": false,
+    "mutations": 0
+  },
+  "blockers": [
+    "Existing persistent ledger enforces exactly 100 cents per run, so cannot provision approved 56-cent run without a schema change. User permits provisioning only if smaller caps already supported.",
+    "Existing monthly period limit is 100 cents and all 100 cents remain held. No remaining monthly headroom; new run alone would not authorize another transmission. No monthly limit change made."
+  ],
+  "newPaidTransmissions": 0,
+  "workspaceWrites": 0,
+  "oauthExchanges": 0,
+  "pilotChanges": 0,
+  "ledgerReset": false,
+  "P5_6": "OPEN",
+  "requiredDecision": "Parent must resolve permission for bounded durable-ledger schema/monthly-cap changes preserving all existing liabilities before execution. Do not request more paid allowance or create a fresh ledger to bypass these blockers."
+}

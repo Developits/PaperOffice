@@ -8,6 +8,7 @@ import { migratedPool, resetDomainData } from './helpers.js';
 import { EncryptedFilesystemStorage } from '../../src/adapters/storage.encrypted.js';
 import { MockDriveAdapter, MockSheetsAdapter } from '../../src/adapters/google.mock.js';
 import { encryptField } from '../../src/security/encryption.js';
+import { ensureDefaultOwners } from '../../src/repositories/records.js';
 import { runSyncJob, archiveReplacement, type SyncContext } from '../../src/jobs/sync.js';
 
 let pool: Pool;
@@ -115,6 +116,34 @@ describe('idempotent sync saga', () => {
     expect(second.ok).toBe(true);
     expect(drive.files.size).toBe(1);
     expect(sheets.rows.size).toBe(1);
+  });
+
+  it('keeps configured roots exact when startup receives no replacement mapping', async () => {
+    await ensureDefaultOwners(pool, { mukter: '', own: '' });
+    expect((await pool.query("SELECT drive_root_id FROM owners WHERE id='owner:mukter'")).rows[0]?.drive_root_id).toBe('root-m');
+  });
+
+  it.each(['unapproved', 'inactive', 'unknown', 'empty-root', 'shared-root', 'wrong-sheet', 'wrong-tab', 'wrong-folder'])('denies %s routing before any external call', async (scenario) => {
+    if (scenario === 'unapproved') await pool.query("UPDATE applications SET owner_approved_at=NULL");
+    if (scenario === 'inactive') await pool.query("UPDATE owners SET active=0 WHERE id='owner:mukter'");
+    if (scenario === 'unknown') await pool.query("UPDATE owners SET code='Unknown' WHERE id='owner:mukter'");
+    if (scenario === 'empty-root') await pool.query("UPDATE owners SET drive_root_id='' WHERE id='owner:mukter'");
+    if (scenario === 'shared-root') await pool.query("UPDATE owners SET drive_root_id='root-m' WHERE id='owner:own'");
+    if (scenario === 'wrong-sheet') await pool.query(`INSERT INTO sheet_rows
+      (student_id,spreadsheet_id,sheet_tab_id,row_number,last_verified_revision,state,updated_at)
+      VALUES ('student-1','SYNTHETIC_OTHER_DESTINATION','Students',2,1,'WRITTEN',$1)`, [now]);
+    if (scenario === 'wrong-tab') await pool.query(`INSERT INTO sheet_rows
+      (student_id,spreadsheet_id,sheet_tab_id,row_number,last_verified_revision,state,updated_at)
+      VALUES ('student-1','sheet-1','SYNTHETIC_OTHER_TAB',2,1,'WRITTEN',$1)`, [now]);
+    if (scenario === 'wrong-folder') await pool.query(`INSERT INTO drive_folders
+      (id,folder_key,owner_id,country_code,student_id,parent_drive_id,drive_id,state,updated_at)
+      VALUES ('synthetic-folder','Own/ITA/student-1','owner:own','ITA','student-1','root-o','synthetic-wrong','CREATED',$1)`, [now]);
+    const forbidden = async (): Promise<never> => { throw new Error('EXTERNAL_CALL_BEFORE_ROUTE_CHECK'); };
+    const result = await runSyncJob({ ...ctx(), drive: { resolveFolder: forbidden, generateId: forbidden,
+      upload: forbidden, get: forbidden, archive: forbidden }, sheets: { headers: sheets.headers,
+      readRow: forbidden, updateCells: forbidden, readBack: forbidden } }, input);
+    expect(result).toMatchObject({ ok: false, reason: 'PRECONDITION_FAILED' });
+    expect((await pool.query("SELECT state FROM sync_jobs WHERE id='sync-hsc'")).rows[0]?.state).toBe('REVIEW');
   });
 
   it('retries only the Sheets step after a Sheets failure', async () => {
