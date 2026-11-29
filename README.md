@@ -108,7 +108,7 @@ PostgreSQL is the workflow source of truth. Drive stores permanent files; Sheets
 
 ## Current status
 
-The current implementation is on the default **`master`** branch. The original `fix/security-intake-foundation` branch is retained as development history.
+The current implementation is on the default **`master`** branch. Work from `fix/security-intake-foundation` has been merged into `master`.
 
 ### Evidence available
 
