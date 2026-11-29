@@ -108,7 +108,7 @@ PostgreSQL is the workflow source of truth. Drive stores permanent files; Sheets
 
 ## Current status
 
-The published implementation is on **`fix/security-intake-foundation`**, not the default `master` branch.
+The current implementation is on the default **`master`** branch. The original `fix/security-intake-foundation` branch is retained as development history.
 
 ### Evidence available
 
@@ -136,7 +136,7 @@ Use a **fresh development checkout and synthetic data only**. Do not run setup, 
 Requirements: Git, **Node.js 26 or newer**, and npm. Docker is needed for the database-backed verification path below.
 
 ```bash
-git clone --branch fix/security-intake-foundation https://github.com/Developits/PaperOffice.git
+git clone --branch master https://github.com/Developits/PaperOffice.git
 cd PaperOffice
 npm ci
 ```

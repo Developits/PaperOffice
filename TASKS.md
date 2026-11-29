@@ -1,5 +1,11 @@
 # TASKS — implementation roadmap for OpenCode
 
+## Master integration checkpoint
+
+- [x] User explicitly authorized merging `fix/security-intake-foundation` into `master`. Fast-forward integration preserves the source history; update README status and clone instructions to the default branch. Retain the source branch, with no release/deployment, live configuration changes, paid calls or Google writes.
+- [x] Fresh `python3 deploy/native-scanner/verify-checks.py` on the integrated source exited 0: typecheck/lint/build, **250 unit / 174 integration / 2 e2e** passed using disposable offline PostgreSQL 17. Known passing-fixture stderr remains; native-scanner and actual WhatsApp acceptance were not rerun.
+- [ ] Master integration does not close production gates: slow-extraction lease ownership, browser sandbox, live attachment acceptance, legacy-record adoption and backup/restore/cutover remain separate work.
+
 ## Current-code GitHub snapshot verification (development branch only)
 
 - [x] User authorized pushing the current code to the existing GitHub repository. Scope is `fix/security-intake-foundation`; no merge to `master`, release, deployment, live configuration changes, paid processing or Google writes.
