@@ -8,7 +8,7 @@ const TAG_BYTES = 16;
 const CHUNK_BYTES = 256 * 1024;
 
 function safePath(root: string, key: string): string {
-  if (key.length === 0 || isAbsolute(key) || key.includes('\\') || key.split('/').includes('..')) {
+  if (key.length === 0 || key.includes('\0') || isAbsolute(key) || key.includes('\\') || key.split('/').includes('..')) {
     throw new Error('STAGING_KEY_INVALID');
   }
   const base = resolve(root);

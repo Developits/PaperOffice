@@ -95,21 +95,28 @@ export class MetaWhatsappGateway implements WhatsAppGateway, MediaProvider {
     };
   }
 
+  private assertAllowedMediaUrl(rawUrl: string): void {
+    const parsed = new URL(rawUrl);
+    if (parsed.username || parsed.password) throw new Error('MEDIA_URL_USERINFO_NOT_ALLOWED');
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('MEDIA_PROTOCOL_NOT_ALLOWED');
+    // A URL supplied by a student is never accepted; only allowlisted provider hosts are allowed.
+    if (!this.config.allowedDownloadHosts.includes(parsed.hostname)) throw new Error('MEDIA_HOST_NOT_ALLOWED');
+    const isLoopback = parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost';
+    if (parsed.protocol !== 'https:' && !isLoopback) throw new Error('MEDIA_PROTOCOL_NOT_ALLOWED');
+  }
+
   async resolveMedia(mediaId: string): Promise<{ url: string; mimeType: string | null }> {
     const url = `${this.config.baseUrl}/${this.config.graphVersion}/${encodeURIComponent(mediaId)}`;
     const response = await requestJson<MediaResponse>({
       url, method: 'GET', headers: this.auth, timeoutMs: this.config.timeoutMs,
     }, this.options);
     if (response.body.url === undefined) throw new Error('MEDIA_URL_MISSING');
-    const parsed = new URL(response.body.url);
-    // A URL supplied by a student is never accepted; only allowlisted provider hosts are allowed.
-    if (!this.config.allowedDownloadHosts.includes(parsed.hostname)) throw new Error('MEDIA_HOST_NOT_ALLOWED');
+    this.assertAllowedMediaUrl(response.body.url);
     return { url: response.body.url, mimeType: response.body.mime_type ?? null };
   }
 
   async downloadMedia(url: string, maxBytes = 15 * 1024 * 1024): Promise<Buffer> {
-    const parsed = new URL(url);
-    if (!this.config.allowedDownloadHosts.includes(parsed.hostname)) throw new Error('MEDIA_HOST_NOT_ALLOWED');
+    this.assertAllowedMediaUrl(url);
     return requestBytes({
       url, method: 'GET', headers: this.auth, timeoutMs: this.config.timeoutMs,
     }, { ...this.options, maxBytes, allowedRedirectHosts: this.config.allowedDownloadHosts });

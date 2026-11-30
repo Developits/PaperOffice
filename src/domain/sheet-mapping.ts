@@ -200,5 +200,5 @@ export function driveFolderUrl(folderId: string): string {
 
 // Neutralizes spreadsheet formula injection for exported/plain-text cells.
 export function sanitizeExportCell(value: string): string {
-  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return /^[\s\u0000-\u001f]*[=+\-@]|^[\t\r\n]/.test(value) ? `'${value}` : value;
 }

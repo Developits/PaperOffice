@@ -201,12 +201,21 @@ export function createApp(deps: AppDependencies): Hono {
   // --- Meta WhatsApp Cloud API Webhook (optional fallback) ---
   if (config.WHATSAPP_PROVIDER === 'meta') {
     const configured = (value: string): boolean => value.trim().length > 0 && value.trim() !== 'replace_me';
+    const tokenMatches = (expected: string, supplied: string | undefined): boolean => {
+      if (!configured(expected) || supplied === undefined) return false;
+      const left = Buffer.from(expected, 'utf8');
+      const right = Buffer.from(supplied, 'utf8');
+      return left.length === right.length && timingSafeEqual(left, right);
+    };
     app.get('/webhooks/whatsapp', (c) => {
       const mode = c.req.query('hub.mode');
       const token = c.req.query('hub.verify_token');
       const challenge = c.req.query('hub.challenge') ?? '';
-      if (configured(config.META_VERIFY_TOKEN)
-        && mode === 'subscribe' && token === config.META_VERIFY_TOKEN) return c.text(challenge);
+      if (mode === 'subscribe' && tokenMatches(config.META_VERIFY_TOKEN, token)) {
+        if (challenge.length > 256) return c.text('Bad request', 400);
+        c.header('x-content-type-options', 'nosniff');
+        return c.text(challenge);
+      }
       return c.text('Forbidden', 403);
     });
 
