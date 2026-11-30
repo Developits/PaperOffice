@@ -22,7 +22,7 @@ interface OpenWaSendResponse {
 const MAX_WHATSAPP_TEXT = 4096;
 
 // OpenWA is a self-hosted WhatsApp Web gateway. It implements the same outbound and
-// media ports as the Gupshup/Meta adapters so the domain layer stays provider-agnostic.
+// media ports as the Meta adapters so the domain layer stays provider-agnostic.
 export class OpenWaWhatsappGateway implements WhatsAppGateway, MediaProvider {
   private readonly baseUrl: string;
 

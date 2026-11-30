@@ -8,7 +8,7 @@ export interface ExtractionUsage {
 
 export interface ExtractionProvider {
   readonly modelId: string;
-  extract(ocr: OcrResult, documentType: string): Promise<ExtractionEnvelope & { readonly usage?: ExtractionUsage }>;
+  extract(ocr: OcrResult, documentType: string, authorizeAttempt?: () => Promise<void>): Promise<ExtractionEnvelope & { readonly usage?: ExtractionUsage }>;
 }
 
 interface FieldSpec {

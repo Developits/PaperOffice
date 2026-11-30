@@ -28,8 +28,8 @@ function postMeta(target: ReturnType<typeof app>, body: string, secret: string) 
 }
 
 describe('selected webhook routes', () => {
-  it.each(['openwa', 'gupshup', 'meta'])('only registers GET and POST routes for %s', async (provider) => {
-    const paths = { openwa: '/webhooks/openwa', gupshup: '/webhooks/gupshup', meta: '/webhooks/whatsapp' };
+  it.each(['openwa', 'meta'])('only registers GET and POST routes for %s', async (provider) => {
+    const paths = { openwa: '/webhooks/openwa', meta: '/webhooks/whatsapp' };
     const target = app({ WHATSAPP_PROVIDER: provider });
     for (const [name, path] of Object.entries(paths)) {
       for (const method of ['GET', 'POST']) {
@@ -61,12 +61,6 @@ describe('selected webhook routes', () => {
     expect(response.status).toBe(200);
   });
 
-  it('preserves selected Gupshup authenticated probes', async () => {
-    const target = app({ WHATSAPP_PROVIDER: 'gupshup', GUPSHUP_WEBHOOK_TOKEN: 'synthetic-token' });
-    expect((await target.request('/webhooks/gupshup?token=synthetic-token')).status).toBe(200);
-    expect((await target.request('/webhooks/gupshup', { method: 'POST', body: '{}',
-      headers: { 'x-gupshup-webhook-token': 'synthetic-token' } })).status).toBe(200);
-  });
   it.each(['META_WABA_ID', 'META_PHONE_NUMBER_ID', 'META_APP_SECRET', 'META_VERIFY_TOKEN'])('rejects unconfigured %s for the selected Meta provider', async (field) => {
     for (const invalid of ['', '   ', 'replace_me', ' replace_me ']) {
       const env = { WHATSAPP_PROVIDER: 'meta', META_WABA_ID: 'waba-1', META_PHONE_NUMBER_ID: 'phone-1',

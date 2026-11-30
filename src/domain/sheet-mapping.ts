@@ -143,10 +143,10 @@ export interface DriveFilenameOptions {
 
 const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   PASSPORT: 'Passport',
-  HSC_CERT: 'HSC Certificate',
-  HSC_TRANSCRIPT: 'HSC Transcript',
-  SSC_CERT: 'SSC Certificate',
-  SSC_TRANSCRIPT: 'SSC Transcript',
+  HSC_CERT: '12th Grade Certificate',
+  HSC_TRANSCRIPT: '12th Grade Transcript',
+  SSC_CERT: '10th Grade Certificate',
+  SSC_TRANSCRIPT: '10th Grade Transcript',
   FATHER_NID: 'Father NID',
   MOTHER_NID: 'Mother NID',
   OWN_PICTURE: 'Own Picture',
@@ -156,17 +156,22 @@ const CATEGORY_LABELS: Readonly<Record<string, string>> = {
   RECOMMENDATION: 'Recommendation Letter',
   AWARDS: 'Awards',
   JOB_EXPERIENCE: 'Job Experience',
-  HSC_APOSTILLE: 'HSC Apostille',
-  SSC_APOSTILLE: 'SSC Apostille',
+  HSC_APOSTILLE: '12th Grade Apostille',
+  SSC_APOSTILLE: '10th Grade Apostille',
   BACHELOR_TRANSCRIPT: 'Bachelor Transcript',
   BACHELOR_CERT: 'Bachelor Certificate',
   BACHELOR_APOSTILLE: 'Bachelor Apostille',
+  BACHELOR_SYLLABUS: 'Bachelor Syllabus', SPONSOR_DOCUMENTS: 'Sponsor Documents (staff-defined)',
   APPLICANT_TRC: 'Applicant TRC',
   APPLICANT_VISA: 'Applicant Visa',
   PARENTS_TRC: 'Parents TRC',
   HOUSE_CONTRACT: 'House Contract',
   ASYLUM_APPLICATION: 'Asylum Application',
 };
+
+export function documentLabel(category: string): string {
+  return CATEGORY_LABELS[category] ?? category;
+}
 
 export function buildDriveFilename(options: DriveFilenameOptions): string {
   const safeName = sanitizeDriveSegment(options.fullName);

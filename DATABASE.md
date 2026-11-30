@@ -4,6 +4,14 @@
 
 See [PRD.md](PRD.md) for business rules and [ARCHITECTURE.md](ARCHITECTURE.md) for orchestration. PostgreSQL remains the authoritative workflow ledger after synchronization to Sheets. Do not store binaries or large OCR text in database rows. Private encrypted VPS staging holds temporary bytes. UUIDs are internal identifiers; passport number is the unique student business ID. All timestamp columns use PostgreSQL `TIMESTAMPTZ`; use UTC for session timezone and serialize ISO-8601 UTC at API boundaries. IDs remain TEXT containing server-generated UUIDs (except explicit external IDs). Use server-generated random UUIDs and parameterized SQL. Never log bound sensitive values.
 
+## Current additive migration: 0010 onboarding residence
+
+The initial SQL below remains historical. `migrations/0010_onboarding_residence.sql` adds `applications.onboarding_version` (default 1, preserving existing records), `onboarding_pending` JSONB, explicit `parents_permits` applicability and `sponsor_parts`, and extends the visa CHECK to ITALY_STUDENT / ITALY_WORK. New privacy acknowledgements select v2 without bulk-rewriting existing applications or receipts. Pending contacts/preferences are authenticated encrypted envelopes inside JSONB; route country/degree/visa and opaque fresh confirmation tokens are non-sensitive routing metadata. Each corrected pending value replaces its code; confirmation clears the pending revision. Existing encrypted identity, unique passport, row and sync ledgers remain authoritative.
+
+V2 creates no requirements until onboarding questions/applicability are confirmed. Parents BOTH/FATHER/MOTHER determine exact parts; NEITHER/unresolved uses an unsatisfiable staff-review sentinel. Sponsor documents similarly require a protected staff-defined, nonempty part list and reason. These are never EXEMPT. Definitions and unresolved staff needs are audited; admin notifications contain opaque case/reason only. Shared sync validation now checks exact parts even when only one is required. Previously SAVED common evidence is retained on checklist revision; parents/sponsor applicability must be reviewed rather than copied as SAVED.
+
+Stable HSC/SSC keys and existing Sheet headers remain compatible; human-facing labels use 12th/10th Grade. Append-only projection headers: Desired Program, Desired University, Desired City, Bachelor Syllabus URL, Sponsor Documents URL(s). This does not establish compatibility with a supplied live Information/File check workbook. Destination mapping and tab/column readback must be independently approved before writer activation; see [ONBOARDING_RESIDENCE_V2.md](docs/ONBOARDING_RESIDENCE_V2.md). Migration tested only in disposable PostgreSQL; never applied to pilot/production here.
+
 ## 1. Entity relationships
 
 ```mermaid

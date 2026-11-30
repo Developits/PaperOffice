@@ -38,10 +38,9 @@ describe('production hardening — P0/P1 & Google Drive backups', () => {
     expect(res.status).toBe(413);
   });
 
-  it('rejects oversized webhook POST bodies across gupshup and meta routes too', async () => {
+  it('rejects oversized webhook POST bodies across meta routes too', async () => {
     const oversize = Buffer.alloc(300 * 1024, 0x42);
     for (const [provider, path, extra] of [
-      ['gupshup', '/webhooks/gupshup?token=secret-token', { GUPSHUP_WEBHOOK_TOKEN: 'secret-token' }],
       ['meta', '/webhooks/whatsapp', { META_APP_SECRET: 's', META_WABA_ID: 'w', META_PHONE_NUMBER_ID: 'p' }],
     ] as const) {
       const config = loadConfig({

@@ -78,7 +78,7 @@ Selected read-only source/tool mounts only; no `.env`/credential directories or 
 
 ## Verification and remaining gates
 
-See actual machine-readable `STAGING_IMAGE_EVIDENCE.json` (not illustrative). Fresh typecheck/lint/build and regression suites pass; the existing unrelated Gupshup fixture still emits `TypeError: pool.query is not a function` although assertions pass. Source counts and actual fixture results are retained in that JSON.
+See actual machine-readable `STAGING_IMAGE_EVIDENCE.json` (not illustrative). Fresh typecheck/lint/build and regression suites pass; the existing unrelated retired transport fixture still emits `TypeError: pool.query is not a function` although assertions pass. Source counts and actual fixture results are retained in that JSON.
 
 The `--images-only` actual-worker topology deliberately substitutes **`/bin/true` as the AV fixture**, while executing the real isolated image decoder. It is never a production config change and is explicitly **not a fresh ClamAV/signature/native acceptance**. Valid PNG/JPEG ciphertext round-trips, invalid/huge/budget/excess-IDAT images quarantine, and aggregate quota saturation denies before any provider GET. Four download failure cases are rerun separately with the native validator absent. No extraction/sync/Drive/Sheets records occur in either actual-worker slice.
 

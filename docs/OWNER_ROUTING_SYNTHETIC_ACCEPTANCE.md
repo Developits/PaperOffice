@@ -74,7 +74,7 @@ Final combined harness execution **exit 0** (2026-11-27, start 06:52 UTC):
 | Integration | **29 files / 160 tests passed** |
 | E2E | **1 file / 2 tests passed** |
 
-The known unrelated passing Gupshup unit fixture still emits `TypeError: pool.query is not a function`; this is not a warning-free claim. The harness uses no external network, an isolated loopback namespace shared only with its disposable PostgreSQL, an explicit empty-environment allowlist, read-only selected repo/toolchain mounts, scratch-only writes, 1 CPU, 96-PID and memory/file/time limits. Its `finally` removes and reads back only its unique disposable container names. No pilot database, live container, or host service is restarted or queried. No package installation or broad framework added.
+The known unrelated passing retired transport unit fixture still emits `TypeError: pool.query is not a function`; this is not a warning-free claim. The harness uses no external network, an isolated loopback namespace shared only with its disposable PostgreSQL, an explicit empty-environment allowlist, read-only selected repo/toolchain mounts, scratch-only writes, 1 CPU, 96-PID and memory/file/time limits. Its `finally` removes and reads back only its unique disposable container names. No pilot database, live container, or host service is restarted or queried. No package installation or broad framework added.
 
 ## Remaining gates — do not enable live writes
 

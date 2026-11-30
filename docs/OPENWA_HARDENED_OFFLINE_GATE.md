@@ -78,7 +78,7 @@ node --test /opt/openwa/checks/relay.test.mjs /opt/openwa/checks/state-bridge-pa
 
 Decrypt checks retain CJS/ESM15MiB boundary, authenticated CBC/MAC tamper/truncation, raw/body budgets, oversized length/chunk stream, compression/redirect/no-retry, stalled headers/body socket closure, abort and cross-format busy/recovery. Real synthetic TLS success checks identity encoding/Origin/Referer; wrong hostname and untrusted CA fail; redirect makes one request. TLS uses injected loopback address/port and an explicit fixture CA, never disabled verification or an HTTP replacement in the TLS/API test.
 
-Fresh unchanged `python3 deploy/native-scanner/verify-checks.py` exited0: typecheck/lint/build, **244 unit /170 integration /2e2e**. Exact log `/home/ubuntu/.hermes/cache/scratch/po-gateway-lifetime-full-harness.log`. Dedicated disposable PG17 and application sandbox cleaned up by harness. Known unrelated passing Gupshup `TypeError: pool.query is not a function` remains visible. `git diff --check` passed. General harness does not substitute for the installed gateway tests above or full native scanner acceptance.
+Fresh unchanged `python3 deploy/native-scanner/verify-checks.py` exited0: typecheck/lint/build, **244 unit /170 integration /2e2e**. Exact log `/home/ubuntu/.hermes/cache/scratch/po-gateway-lifetime-full-harness.log`. Dedicated disposable PG17 and application sandbox cleaned up by harness. Known unrelated passing retired transport `TypeError: pool.query is not a function` remains visible. `git diff --check` passed. General harness does not substitute for the installed gateway tests above or full native scanner acceptance.
 
 ## Remaining gates and approval scope
 

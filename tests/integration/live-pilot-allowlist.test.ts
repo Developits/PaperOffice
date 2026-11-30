@@ -30,7 +30,7 @@ const message = (id: string, text: string, from = '15550000001') => ({
 });
 
 describe('controlled pilot durable boundaries', () => {
-  it.each(['meta', 'gupshup', 'openwa'] as const)('reconciles %s callbacks only for stored allowed recipients without callback recipient PII', async (provider) => {
+  it.each(['meta', 'openwa'] as const)('reconciles %s callbacks only for stored allowed recipients without callback recipient PII', async (provider) => {
     await handleInboundMessage(pool, { ...ctx, livePilotWaAllowlist: '' }, message('allowed', 'START'));
     await handleInboundMessage(pool, { ...ctx, livePilotWaAllowlist: '' }, message('denied', 'START', '15550000002'));
     const contacts = (await pool.query<{ id: string }>('SELECT id FROM contacts ORDER BY created_at')).rows;
@@ -38,7 +38,7 @@ describe('controlled pilot durable boundaries', () => {
     const denied = contacts[1]!.id;
     const app = createApp({ config: loadConfig({ DATABASE_URL: 'postgresql://synthetic/test', WHATSAPP_PROVIDER: provider,
       LIVE_PILOT_WA_ALLOWLIST: ctx.livePilotWaAllowlist, META_WABA_ID: 'waba', META_PHONE_NUMBER_ID: 'phone',
-      META_APP_SECRET: 'synthetic', GUPSHUP_WEBHOOK_TOKEN: 'synthetic', OPENWA_WEBHOOK_SECRET: 'synthetic', OPENWA_SESSION_ID: 's' }),
+      META_APP_SECRET: 'synthetic', OPENWA_WEBHOOK_SECRET: 'synthetic', OPENWA_SESSION_ID: 's' }),
       pool, fieldKey: key, waHmacKey: key, adminAllowlist: [] });
     for (const status of ['sent', 'delivered', 'read', ...(provider === 'openwa' ? ['pending'] : ['pending', 'enqueued']), 'failed']) {
       for (const contactId of [allowed, denied]) {
@@ -46,14 +46,13 @@ describe('controlled pilot durable boundaries', () => {
         const before = (await pool.query('SELECT * FROM outbox WHERE contact_id=$1', [contactId])).rows;
         const body = JSON.stringify(provider === 'openwa'
           ? { event: 'message.ack', sessionId: 's', data: { messageId: 'outgoing', status } }
-          : provider === 'gupshup' ? { type: 'message-event', payload: { id: 'outgoing', type: status } }
           : { object: 'whatsapp_business_account', entry: [{ id: 'waba', changes: [{ field: 'messages', value: {
             metadata: { phone_number_id: 'phone' }, statuses: [{ id: 'outgoing', recipient_id: '15550000001', status, timestamp: '1' }],
           } }] }] });
         const digest = `sha256=${createHmac('sha256', 'synthetic').update(body).digest('hex')}`;
-        const path = { meta: '/webhooks/whatsapp', gupshup: '/webhooks/gupshup', openwa: '/webhooks/openwa' }[provider];
+        const path = { meta: '/webhooks/whatsapp', openwa: '/webhooks/openwa' }[provider];
         expect((await app.request(path, { method: 'POST', body, headers: { 'x-hub-signature-256': digest,
-          'x-openwa-signature': digest, 'x-gupshup-webhook-token': 'synthetic' } })).status).toBe(200);
+          'x-openwa-signature': digest } })).status).toBe(200);
         const after = (await pool.query('SELECT * FROM outbox WHERE contact_id=$1', [contactId])).rows;
         if (contactId === denied) expect(after).toEqual(before);
         else if (['sent', 'delivered', 'read'].includes(status)) expect(after[0].state).toBe('SENT');

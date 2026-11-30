@@ -12,13 +12,13 @@ This specification supersedes the earlier web upload form, the all-documents-at-
 
 | Decision | Specification |
 |---|---|
-| Channel | Self-hosted **OpenWA** WhatsApp gateway (`WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`; owner decision 2026-11-22 accepting unofficial WhatsApp Web/Baileys ban risk; Gupshup and Meta Cloud API remain optional fallbacks) |
+| Channel | Self-hosted **OpenWA** WhatsApp gateway (`WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`; owner decision 2026-11-22 accepting unofficial WhatsApp Web/Baileys ban risk; Meta Cloud API remains an optional fallback) |
 | Collection | Sequential conversation; passport first; remaining documents in any order |
 | Persistence | PostgreSQL; encrypted private temporary VPS files |
 | Extraction | Google Document AI Enterprise OCR, then Gemini Flash on Vertex AI |
-| Saving | Only after student confirms each document; confirmed passport + administrator owner approval start permanent record |
+| Saving | Only after student confirms each document; confirmed passport + administrator owner approval + confirmed residence and degree start permanent record |
 | Identity | Passport number is unique business ID; immutable UUID is internal key |
-| Drive | Owner / Current country / Confirmed full name |
+| Drive | Owner / Current country / Degree type / Confirmed full name |
 | Sheets | One row per student; incremental updates to that same row |
 | Reminders | One consolidated checklist after each drained/deferred batch; every 3 days of inactivity with opt-in and approved templates |
 | Deployment | OVHcloud VPS-1 (2 vCPU, 4 GB RAM, 40 GB NVMe); Ubuntu 24.04 LTS, Node.js/TypeScript/Hono, pg-boss, Caddy, Docker Compose |
@@ -44,20 +44,22 @@ The approved VPS architecture replaces V2.0 Cloudflare Workers, D1, R2 and Workf
 
 ## 4. User journey
 
-1. On a new student's message, identify the bot, give the privacy notice and ask for acknowledgement. In English ask degree (Bachelor/Master), inside/outside Italy, current country (Italy fixed if inside), and visa category. Generate checklist. Existing authorized applications resume their stored state; do not repeat onboarding or make new records. Staff handles unknown branches without waiving requirements.
-2. Show required and optional checklist, request passport first. If other attachments arrive before passport or while paused, stage them privately in a bounded queue, but do not process into permanent records. Sensitive-media intake remains subject to the production gate. All messages up to passport confirmation are English.
-3. OCR + Gemini extract passport data. Present evidence-backed review in English, permit edits and re-confirm exact revision. Validate MRZ, identity and nationality; do not infer nationality from passport issuing country alone. Confirmed nationality `BGD` selects Bangla for subsequent student replies; otherwise English. If identity/nationality unclear, resolve before moving ahead.
-4. On passport confirmation reserve or match the unique passport student identity. **Immediately create an administrator-assignment request and enqueue a WhatsApp notification to authorized admin. Enter `AWAITING_OWNER_APPROVAL` in the same durable transition.** Admin sees minimized student summary (confirmed name, nationality, degree, country, visa status, masked passport, opaque case ID) and chooses `Mukter` or `Own`. Do not send full sensitive identifiers, raw documents or unrelated third-party information. Neither student nor AI chooses owner.
-5. **Until admin approves: no outbound student messages at all (including ACKs, STATUS, reminders or queued confirmations), no permanent Drive/Sheets mutation, and no next-document extraction.** Inbound messages/files may be securely recorded and staged for later; STOP/withdrawal is honored silently. Do not discard early attachments merely because of the pause. Admin may be notified of operational exceptions via approved channels. Reject unauthorized, stale, duplicate or wrong-case approval; no timeout auto-assignment. When admin approves, save approved owner, then create/reuse folder and save confirmed passport, and create/reuse the one Sheets row. Resume student messages only after owner approved and passport sync verified. If passport staging expires during admin wait, preserve the silent gate and minimal assignment metadata. Admin may still assign owner to the verified identity after checking the active case; then permit a fresh passport request in recovery state. Require a fresh passport and confirmation before sync; if identity changes, invalidate assignment and request admin approval again. Never save expired staging. Existing verified records retain their approved owner and resume after authorized matching; if no approved owner exists, use the gate (no duplicate row). For a newly initiated case matching existing passport, staff must authorize linkage before revealing data. Proposed interpretation: returning already-authorized students with a saved passport do not require a fresh passport or admin assignment on each message.
-6. After passport sync and owner approval, in the selected language collect preferred mobile number, personal email and present address; confirm each or as a grouped revision, sync to same row. Allow attachments while questions are pending; ask one student-facing action at a time. These three fields are required before completion (implementation assumption consistent with requested collection). Compute estimated Codice Fiscale when valid inputs available; mark `ESTIMATED_UNVERIFIED`, never present as official; missing inputs leave blank with a reason, no inference or invented birthplace/code. This estimate is not a completion blocker unless subsequently designated required.
+1. Identify the assistant, show welcome/privacy and request `PRIVACY_ACK`, then explicit `CONSENT_SENSITIVE` before soliciting media. Request **passport first**. Do not ask any reference, current country, degree or visa question before passport extraction, English review/correction and exact-revision student confirmation.
+2. Extract and review the passport with the existing evidence, MRZ, nationality, identity, revision and duplicate protections. Privately stage early attachments, without permanent writes. Confirmed nationality `BGD` switches subsequent student messages to Bangla; all other confirmed nationalities remain English. Nationality is never the residence branch.
+3. Passport confirmation reserves/matches the unique identity and durably opens the administrator Own/Mukter assignment request. Until approval, suppress **all student outbound messages**, reminders, permanent Google writes and subsequent-document extraction; honor STOP silently. Unauthorized, stale, wrong-case or duplicate approval cannot assign an owner. No auto-assignment, new-number data disclosure or duplicate permanent record.
+4. After administrator approval, ask **current country of residence**, review and explicitly confirm it using the displayed case/revision-bound `CONFIRM_RESIDENCE <code>`. Then ask desired degree Bachelor/Master and explicitly confirm `CONFIRM_DEGREE <code>`. Neither the passport file nor the first Sheets row is permanently saved before both confirmations. Create/reuse Owner / Country / Degree type / Student (confirmed name; immutable identity key). Preserve existing authorized legacy rows and folder receipts without moving or renaming them.
+5. After verified passport sync, ask residence/visa category **only for Italy residents**: STUDENT, FAMILY, WORK or ASYLUM; OTHER requires staff review. Explicitly confirm the selected category. Then collect and independently review/confirm personal email, mobile and present address, followed by desired program, university and city. Each preference accepts multiple semicolon-separated choices or `Not decided`; no invented recommendation or forced single choice. Details confirmations carry fresh opaque codes; edits invalidate old codes and replay cannot silently save a later value. Returning users can revise the same fields through the same confirmation path and row. CF estimation remains explicitly unverified/nonblocking, not an official tax identifier.
+6. For Italy student/family, capture which parents hold permits: BOTH, FATHER, MOTHER or NEITHER. Require both documents when both hold, only the holder when one holds; neither remains a mandatory staff-review blocker, never an exemption. For Italy work, request staff to define the applicant-specific sponsor parts; the AI must not guess a sponsor list. Generate the personalized checklist only after onboarding details/preferences/applicability are confirmed, then release staged documents into the existing collection/review/save loop. Unknown or staff-defined parts cannot silently satisfy a requirement. If passport staging expires during the silent gate or approved residence/degree questions, keep the approved identity/assignment but require a fresh passport and exact-revision confirmation. Missing route confirmations still precede sync; an identity change invalidates assignment and reopens the silent gate.
 7. Process queued documents any order after the passport gate. Secure intake and classify; OCR/extract necessary data; file-only documents still require type confirmation. Use bounded parallel extraction if benchmarked; one open review per conversation. Student edits then confirms exact revision; deferred items persist for later and other ready jobs continue. Significant name/GPA conflicts require staff review plus student confirmation of selected value; missing/null values never silently overwrite confirmed fields.
-8. After each document confirmation, upload renamed file under Owner/Country/Confirmed Full Name; update the same Sheets row and verify both. Replacements require explicit confirmation, preserve previous binary in archive/versioned location, count only active version after successful replacement. No new row. Save confirmation receipt, then release next review. Do not count a queued, unconfirmed, partial or failed file as saved.
+8. After each document confirmation, upload renamed file under Owner/Country/Degree type/Confirmed Full Name; update the same Sheets row and verify both. Replacements require explicit confirmation, preserve previous binary in archive/versioned location, count only active version after successful replacement. No new row. Save confirmation receipt, then release next review. Do not count a queued, unconfirmed, partial or failed file as saved.
 9. After current upload burst drains (no remaining immediately actionable job; deferred/staff-blocked items listed separately), send a single missing mandatory/optional list; one-file upload is a batch of one. Students can return after days, receive same loop, and never redo saved files. If all mandatory categories and required fields are verified and synchronized, mark COMPLETE, send completion once for that checklist revision, and still accept optional files on same row. No extra final Submit needed.
 10. Every 3 days of inactivity send a consolidated reminder only if contact opted in, application incomplete, not paused/gated, template approved and policy permits. STOP cancels future reminders. Seven-day abandoned temporary-file expiry applies independently of permanent record; expired pending parts need re-upload, never erase saved progress.
 
 ### Owner approval example
 
-Student: `Confirm passport P001` (English). Admin: `New student A7F2 — Example Student; Bangladesh; Master's; Italy; family visa; Passport ••••4567. Choose owner: Mukter / Own.` Student receives nothing during the waiting period. Admin replies with case-bound approval. Once passport Drive/Sheets sync is verified, bot sends the success and contact question in Bangla for a Bangladeshi national, English otherwise. A duplicate admin response is a no-op. If notification falls outside the admin's service window use an approved minimal template or operational alert, never bypass the gate.
+Historical example below is superseded by onboarding v2: degree/residence/visa are unknown at assignment. After approval the bot first asks confirmed residence, then confirmed degree, then synchronizes passport before visa/contact/preferences questions.
+
+Historical example: Student: `Confirm passport P001` (English). Admin: `New student A7F2 — Example Student; Bangladesh; Master's; Italy; family visa; Passport ••••4567. Choose owner: Mukter / Own.` Student receives nothing during the waiting period. Admin replies with case-bound approval. Once passport Drive/Sheets sync is verified, bot sends the success and contact question in Bangla for a Bangladeshi national, English otherwise. A duplicate admin response is a no-op. If notification falls outside the admin's service window use an approved minimal template or operational alert, never bypass the gate.
 
 ### Conversation commands
 
@@ -65,36 +67,22 @@ Student: `Confirm passport P001` (English). Admin: `New student A7F2 — Example
 
 ## 5. Document requirement matrix
 
-The common list is required for both degrees. CV is mandatory because it was not included among the five explicitly optional common documents.
+The following is the **residence-aware onboarding v2 contract**. Existing v1 applications retain their persisted checklist revision until an explicitly authorized revision/migration. Stable HSC/SSC category IDs remain for compatibility; student labels are **12th Grade / 10th Grade**.
 
-| Key | Common document | Mandatory | Multi-file / parts |
-|---|---|---|---|
-| PASSPORT | Passport | Yes, first | Bio page; additional pages if required information absent |
-| HSC_CERT | HSC certificate | Yes | Multi-page |
-| HSC_TRANSCRIPT | HSC transcript | Yes | Multi-page |
-| SSC_CERT | SSC certificate | Yes | Multi-page |
-| SSC_TRANSCRIPT | SSC transcript | Yes | Multi-page |
-| FATHER_NID | Father NID | Yes | Both front and back required |
-| MOTHER_NID | Mother NID | Yes | Both front and back required |
-| OWN_PICTURE | Own picture | Yes | One current image |
-| CV | CV | Yes | Multi-page |
-| IELTS_LANGUAGE | IELTS / language certificate | No | Multiple certificates if needed |
-| MOI | Medium of instruction | No | Multiple if needed |
-| RECOMMENDATION | Recommendation letter(s) | No | Multiple |
-| AWARDS | Awards | No | Multiple |
-| JOB_EXPERIENCE | Job experience | No | Multiple |
+| Requirement | Stable categories | Mandatory |
+|---|---|---|
+| Common, both degrees | PASSPORT, OWN_PICTURE, HSC_CERT, HSC_TRANSCRIPT, HSC_APOSTILLE, SSC_CERT, SSC_TRANSCRIPT, SSC_APOSTILLE | Yes |
+| Master additions | BACHELOR_CERT, BACHELOR_TRANSCRIPT, BACHELOR_SYLLABUS | Yes; no bachelor apostille |
+| Common optional | FATHER_NID, MOTHER_NID, RECOMMENDATION, JOB_EXPERIENCE, AWARDS, CV, IELTS_LANGUAGE, MOI | No; supplied NIDs still require front/back |
+| Current residence Bangladesh | No residence extras | — |
+| Outside Bangladesh/Italy | APPLICANT_VISA mandatory; APPLICANT_TRC (own TRP) optional | As stated |
+| Italy student/family | APPLICANT_VISA and applicable PARENTS_TRC mandatory; own TRP and HOUSE_CONTRACT optional | As stated |
+| Italy work | APPLICANT_VISA and staff-defined SPONSOR_DOCUMENTS mandatory; own TRP and HOUSE_CONTRACT optional | As stated |
+| Italy asylum | APPLICANT_TRC (own TRP) and ASYLUM_APPLICATION mandatory; HOUSE_CONTRACT optional | **No applicant visa** |
 
-| Condition | Additional mandatory categories |
-|---|---|
-| Bachelor | `HSC_APOSTILLE`, `SSC_APOSTILLE` |
-| Master | `BACHELOR_TRANSCRIPT`, `BACHELOR_CERT`, `BACHELOR_APOSTILLE` |
-| Italy + family visa | `APPLICANT_TRC`, `APPLICANT_VISA`, `PARENTS_TRC`, `HOUSE_CONTRACT` |
-| Italy + asylum seeker | `APPLICANT_TRC`, `APPLICANT_VISA`, `ASYLUM_APPLICATION` (asylum-seeking proof/papers) |
-| Outside Italy | `APPLICANT_TRC` (residence card issued by country where student lives), `APPLICANT_VISA` |
+Parents applicability is explicit: BOTH -> FATHER+MOTHER parts; FATHER or MOTHER -> that exact part only; NEITHER or unresolved -> `STAFF_REVIEW_PENDING`, unsatisfiable by an arbitrary upload. Work sponsor requirements begin as `STAFF_DEFINED_PENDING`; protected staff operations replace this with a nonempty applicant-specific part set and audit reason. Every defined part must have verified saved evidence. No AI-generated default list, empty-set waiver or `EXEMPT` completion. A wrong-parent upload cannot satisfy a one-parent requirement. Count document categories, not physical files; require all applicable parts. A combined scan can satisfy multiple slots only after explicit classification/confirmation of each slot.
 
-Mandatory category counts including passport: Bachelor/family 15; Bachelor/asylum 14; Bachelor/outside 13; Master/family 16; Master/asylum 15; Master/outside 14. Each case also has five optional categories. Count categories, not physical files. A document category may be partially fulfilled, e.g. only one NID side. A combined scan may satisfy several slots only after classification and explicit confirmation of each slot; never count the same file twice merely because its filename is ambiguous.
-
-Unspecified visa types, applicants without issued visa/TRC, single parent, missing NID, non-Bangladesh education equivalents, provisional certificates or pending apostilles: route to staff. Applicant Visa remains strictly mandatory for asylum seekers; asylum paper does not replace it. Both father and mother NID are mandatory, both sides of each required; no exemption or alternative identity document for either. Parents TRC requires both parents where applicable; staff records applicability of each parent with reason, never assumes non-applicability. Other exceptions are not enabled by default; only a future explicit business rule can permit one. `EXEMPT` cannot satisfy completion for any current mandatory category. If degree/visa/location changes, regenerate requirements under a new revision, retain previous confirmed evidence, request new missing items and review previously stored data; never silently delete permanent files.
+Degree/country/visa changes create a new checklist revision; preserve permanent evidence and saved common categories, but never carry a SAVED parents/sponsor category blindly across applicability changes. Existing folder/row receipts are not migration permission. Unknown conditions route to staff and never waive mandatory requirements.
 
 ## 6. Extraction and validation requirements
 
@@ -129,7 +117,7 @@ Localization: all student prompts, labels, reminders, errors and completion use 
 
 ## 8. Acceptance criteria
 
-- AC01 New user completes filters; all six combinations yield correct checklist counts. Unknown cases go to staff.
+- AC01 Passport-first onboarding and all current-residence/degree/Italy-category branches yield the residence-aware checklist; parents applicability and staff-defined sponsor blockers are explicit. Unknown cases go to staff.
 - AC02 Passport-first gate; early other attachments do not write Drive/Sheets. Same passport from different number does not reveal or duplicate profile.
 - AC03 Every file is processed independently, any sequence after passport; 7-day pause/resume works; optional files can be skipped/added after completion.
 - AC04 OCR/extraction preview is evidence-backed, editable, document/revision-bound; stale/duplicate confirmation cannot save wrong file.

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { MetaWhatsappGateway } from '../../src/adapters/whatsapp-rest.js';
-import { GupshupWhatsappGateway } from '../../src/adapters/gupshup-rest.js';
 import { OpenWaWhatsappGateway } from '../../src/adapters/openwa-rest.js';
 import { requestBytesWithMeta } from '../../src/adapters/http.js';
 
@@ -16,10 +15,9 @@ describe('bounded binary downloads', () => {
     await expect(requestBytesWithMeta({ url: 'https://media.test/file', method: 'GET', headers: { authorization: 'Bearer synthetic' } }, options)).rejects.toThrow();
     expect(calls).toBe(1);
   });
-  it.each(['meta', 'gupshup', 'openwa'])('enforces caller ceiling in %s binary adapter', async (name) => {
+  it.each(['meta', 'openwa'])('enforces caller ceiling in %s binary adapter', async (name) => {
     const options = { retries: 0, fetchImpl: (async () => new Response(new Uint8Array(9), { headers: { 'content-length': '9' } })) as typeof fetch };
     const gateway = name === 'meta' ? new MetaWhatsappGateway({ baseUrl: 'https://media.test', graphVersion: 'v21.0', phoneNumberId: 'fixture', accessToken: 'synthetic', allowedDownloadHosts: ['media.test'] }, options)
-      : name === 'gupshup' ? new GupshupWhatsappGateway({ baseUrl: 'https://media.test', apiKey: 'synthetic', appName: 'fixture', sourceNumber: 'fixture', allowedMediaHosts: ['media.test'] }, options)
       : new OpenWaWhatsappGateway({ baseUrl: 'https://media.test', apiKey: 'synthetic', sessionId: 'fixture', protocol: 'session-api' }, options);
     const download = gateway.download.bind(gateway) as (resolution: { url: string; bearerToken: string }, limits: { maxBytes: number }) => Promise<unknown>;
     await expect(download({ url: 'https://media.test/api/sessions/fixture/messages/chat/id/media', bearerToken: 'synthetic' }, { maxBytes: 8 })).rejects.toThrow('MEDIA_DOWNLOAD_OVERSIZE');

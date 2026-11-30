@@ -29,16 +29,6 @@ describe('live pilot configuration and inbound admission', () => {
     expect(query.mock.calls[0]?.[0]).toContain("state='RETRY'");
   });
 
-  it('never logs arbitrary Gupshup delivery status text', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      const target = createApp({ config: loadConfig({ ...base, WHATSAPP_PROVIDER: 'gupshup', LIVE_PILOT_WA_ALLOWLIST: '15550000001', GUPSHUP_WEBHOOK_TOKEN: 'synthetic' }),
-        pool: {} as Pool, waHmacKey: Buffer.alloc(32), fieldKey: Buffer.alloc(32), adminAllowlist: [] });
-      await target.request('/webhooks/gupshup', { method: 'POST', body: JSON.stringify({ type: 'message-event',
-        payload: { id: 'synthetic', type: 'private-identifier' } }), headers: { 'x-gupshup-webhook-token': 'synthetic' } });
-      expect(JSON.stringify(log.mock.calls)).not.toContain('private-identifier');
-    } finally { log.mockRestore(); }
-  });
   it('never logs attacker-controlled OpenWA event names in pilot mode', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
@@ -71,21 +61,17 @@ describe('live pilot configuration and inbound admission', () => {
     } }, { strictPhoneIdentity: true });
     expect(normalized.events).toHaveLength(0);
   });
-  it.each(['meta', 'gupshup', 'openwa'] as const)('checks stored recipient before reconciling authenticated %s statuses and denies non-pilot messages', async (provider) => {
+  it.each(['meta', 'openwa'] as const)('checks stored recipient before reconciling authenticated %s statuses and denies non-pilot messages', async (provider) => {
     const query = vi.fn().mockResolvedValue({ rows: [{ id: 'existing', cipher_wa_address: encryptField('15550000002', Buffer.alloc(32), 1) }], rowCount: 1 }); const connect = vi.fn();
     const target = createApp({ config: loadConfig({ ...base, WHATSAPP_PROVIDER: provider,
       LIVE_PILOT_WA_ALLOWLIST: '15550000001', META_WABA_ID: 'waba', META_PHONE_NUMBER_ID: 'phone', META_APP_SECRET: 'synthetic',
-      GUPSHUP_WEBHOOK_TOKEN: 'synthetic', OPENWA_WEBHOOK_SECRET: 'synthetic', OPENWA_SESSION_ID: 's' }),
+      OPENWA_WEBHOOK_SECRET: 'synthetic', OPENWA_SESSION_ID: 's' }),
       pool: { query, connect } as unknown as Pool, waHmacKey: Buffer.alloc(32), fieldKey: Buffer.alloc(32), adminAllowlist: [] });
     for (const status of [false, true]) {
       const payload = provider === 'openwa'
         ? { event: status ? 'message.ack' : 'message.received', sessionId: 's', data: status
           ? { messageId: 'outgoing', status: 'delivered' }
           : { id: 'incoming', from: '15550000002@c.us', type: 'text', body: 'private' } }
-        : provider === 'gupshup'
-          ? { type: status ? 'message-event' : 'message', payload: status
-            ? { id: 'outgoing', type: 'delivered' }
-            : { id: 'incoming', source: '15550000002', type: 'text', payload: { text: 'private' } } }
           : { object: 'whatsapp_business_account', entry: [{ id: 'waba', changes: [{ field: 'messages', value: {
             metadata: { phone_number_id: 'phone' }, ...(status
               ? { statuses: [{ id: 'outgoing', recipient_id: '15550000002', status: 'delivered', timestamp: '1' }] }
@@ -93,9 +79,9 @@ describe('live pilot configuration and inbound admission', () => {
           } }] }] };
       const body = JSON.stringify(payload);
       const digest = `sha256=${createHmac('sha256', 'synthetic').update(body).digest('hex')}`;
-      const paths = { meta: '/webhooks/whatsapp', gupshup: '/webhooks/gupshup', openwa: '/webhooks/openwa' };
+      const paths = { meta: '/webhooks/whatsapp', openwa: '/webhooks/openwa' };
       const response = await target.request(paths[provider], { method: 'POST', body, headers: {
-        'x-hub-signature-256': digest, 'x-openwa-signature': digest, 'x-gupshup-webhook-token': 'synthetic',
+        'x-hub-signature-256': digest, 'x-openwa-signature': digest,
       } });
       expect(response.status).toBe(200); expect(await response.text()).toBe('');
       expect(connect).not.toHaveBeenCalled();

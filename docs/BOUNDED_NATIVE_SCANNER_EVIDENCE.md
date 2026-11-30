@@ -43,7 +43,7 @@ The first native attempt was blocked by missing ClamAV verification certificates
 | `S --database node_modules/.bin/vitest run tests/native --fileParallelism=false --cache=false` | 2 files, 9 tests passed; 151.78 s |
 | `git diff --check` | exit 0 |
 
-The passing unit suite emits an existing `TypeError: pool.query is not a function` from the unrelated Gupshup logging fixture in `tests/unit/live-pilot-allowlist.test.ts`. It was not changed in this slice; passing tests do not mean stderr was pristine.
+The passing unit suite emits an existing `TypeError: pool.query is not a function` from the unrelated retired transport logging fixture in `tests/unit/live-pilot-allowlist.test.ts`. It was not changed in this slice; passing tests do not mean stderr was pristine.
 
 ### Native coverage
 

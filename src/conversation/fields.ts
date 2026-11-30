@@ -196,9 +196,9 @@ export async function changeApplicationFilters(
   input: ChangeFiltersInput,
 ): Promise<{ readonly checklistRevision: number; readonly reopened: boolean }> {
   return withTransaction(pool, async (client) => {
-    const app = await queryOne<{ status: string; checklist_revision: number }>(
+    const app = await queryOne<{ status: string; checklist_revision: number; onboarding_version: number; parents_permits: 'BOTH'|'FATHER'|'MOTHER'|'NEITHER'|null; sponsor_parts: string[]|null }>(
       client,
-      `SELECT status, checklist_revision FROM applications WHERE id=$1 FOR UPDATE`,
+      `SELECT status, checklist_revision,onboarding_version,parents_permits,sponsor_parts FROM applications WHERE id=$1 FOR UPDATE`,
       [input.applicationId],
     );
     if (!app) throw new Error('APPLICATION_NOT_FOUND');
@@ -216,11 +216,12 @@ export async function changeApplicationFilters(
       [input.applicationId],
     );
 
-    const built = buildChecklist({ degree: input.degree, visaType: input.visaType }, nextRevision);
+    const built = buildChecklist({ degree: input.degree, visaType: input.visaType, ...(app.onboarding_version === 2 ? { currentCountry:input.country,...(app.parents_permits ? { parents:app.parents_permits } : {}) } : {}) }, nextRevision);
     if (built.status !== 'READY') throw new Error('UNRESOLVED_FILTERS');
     await insertRequirements(client, input.applicationId, built.rules);
 
     for (const [category, status] of preserved.entries()) {
+      if (app.onboarding_version === 2 && ['PARENTS_TRC','SPONSOR_DOCUMENTS'].includes(category)) continue;
       await client.query(
         `UPDATE requirements SET status=$3
          WHERE application_id=$1 AND category=$2 AND checklist_revision=$4 AND active=1`,

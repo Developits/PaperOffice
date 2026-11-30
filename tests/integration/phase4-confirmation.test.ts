@@ -100,6 +100,10 @@ describe('post-gate contact fields', () => {
       await saveField(pool, { applicationId: 'app-1', fieldKey: field, value, fieldKeyBytes: key, now });
     }
     expect(await requiredContactFieldsComplete(pool, 'app-1')).toBe(true);
+    await pool.query(`UPDATE applications SET onboarding_version=2,onboarding_step='PROGRAM' WHERE id='app-1'`);
+    expect(await requiredContactFieldsComplete(pool, 'app-1')).toBe(false);
+    await pool.query(`UPDATE applications SET onboarding_step='READY' WHERE id='app-1'`);
+    expect(await requiredContactFieldsComplete(pool, 'app-1')).toBe(true);
 
     const estimate = await storeEstimatedCodiceFiscale(pool, {
       applicationId: 'app-1', givenName: 'Example', surname: 'Student',

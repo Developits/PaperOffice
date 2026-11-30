@@ -13,9 +13,9 @@ const combinations: Array<{ degree: Degree; visa: VisaType; mandatory: number }>
 ];
 
 describe('checklist generator', () => {
-  it('has exactly 24 unique canonical categories including every conditional category', () => {
-    expect(CATEGORIES).toHaveLength(24);
-    expect(new Set(CATEGORIES).size).toBe(24);
+  it('has exactly 26 unique canonical categories including every conditional category', () => {
+    expect(CATEGORIES).toHaveLength(26);
+    expect(new Set(CATEGORIES).size).toBe(26);
     for (const key of [
       'PASSPORT', 'CV', 'HSC_APOSTILLE', 'SSC_APOSTILLE', 'BACHELOR_TRANSCRIPT',
       'BACHELOR_CERT', 'BACHELOR_APOSTILLE', 'APPLICANT_TRC', 'APPLICANT_VISA',

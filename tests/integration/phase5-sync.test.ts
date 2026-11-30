@@ -103,6 +103,28 @@ afterAll(async () => { await pool.end(); });
 beforeEach(async () => { await setup(); });
 
 describe('idempotent sync saga', () => {
+  it.each([
+    ['PARENTS_TRC',['MOTHER'],'FATHER','PARTIAL'],
+    ['PARENTS_TRC',['MOTHER'],'MOTHER','SAVED'],
+    ['PARENTS_TRC',['STAFF_REVIEW_PENDING'],'SINGLE','PARTIAL'],
+    ['SPONSOR_DOCUMENTS',['STAFF_DEFINED_PENDING'],'SINGLE','PARTIAL'],
+    ['SPONSOR_DOCUMENTS',['SPONSOR_A','SPONSOR_B'],'SPONSOR_A','PARTIAL'],
+    ['SPONSOR_DOCUMENTS',['SPONSOR_A'],'SPONSOR_A','SAVED'],
+  ])('requires exact applicable parts for %s', async(category,required,part,status)=> {
+    await pool.query(`UPDATE documents SET category=$1 WHERE id='doc-hsc'`,[category]);
+    await pool.query(`UPDATE requirements SET category=$1,required_parts_json=$2 WHERE id='req:doc-hsc'`,[category,JSON.stringify(required)]);
+    await pool.query(`UPDATE document_parts SET part_code=$1 WHERE id='part-hsc'`,[part]);
+    expect((await runSyncJob(ctx(),{...input,category:category as string})).ok).toBe(true);
+    expect((await pool.query(`SELECT status FROM requirements WHERE id='req:doc-hsc'`)).rows[0].status).toBe(status);
+  });
+  it('reuses an authorized legacy folder receipt after residence or degree changes',async()=> {
+    drive.folders.set('Mukter/ITA/student-1','legacy-folder');
+    await pool.query(`INSERT INTO drive_folders(id,folder_key,owner_id,country_code,student_id,parent_drive_id,drive_id,state,updated_at) VALUES('folder:student-1','Mukter/ITA/student-1','owner:mukter','ITA','student-1','root-m','legacy-folder','CREATED',$1)`,[now]);
+    await pool.query(`UPDATE applications SET onboarding_version=2,onboarding_step='READY',current_country='DEU',degree='BACHELOR' WHERE id='app-1'`);
+    expect((await runSyncJob(ctx(),input)).ok).toBe(true);
+    expect(drive.folders.size).toBe(1);
+    expect([...drive.files.values()][0]?.parentId).toBe('legacy-folder');
+  });
   it('writes Drive and one Sheets row, then is a no-op on replay', async () => {
     const first = await runSyncJob(ctx(), input);
     expect(first.ok).toBe(true);

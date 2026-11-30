@@ -94,7 +94,9 @@ export async function dispatchOutbox(
       );
       const state = app.rows[0];
       if (!state) continue;
-      if (row.recipient_role === 'STUDENT' && GATED_STATUSES.includes(state.status)) {
+      const recovery = state.status === 'PASSPORT_RECOVERY' && ['PASSPORT_RECOVERY_REQUEST','REVIEW_PREVIEW','PASSPORT_NEEDS_CLARIFICATION','REQUEST_SENSITIVE_CONSENT','CONSENT_GRANTED'].includes(row.message_kind)
+        && (await pool.query(`SELECT 1 FROM applications WHERE id=$1 AND owner_id IS NOT NULL AND owner_approved_at IS NOT NULL`,[row.application_id])).rowCount === 1;
+      if (row.recipient_role === 'STUDENT' && GATED_STATUSES.includes(state.status) && !recovery) {
         const cancelled = await pool.query(
           `UPDATE outbox SET state='CANCELLED', updated_at=$2
            WHERE id=$1 AND state IN ('QUEUED','RETRY')`, [row.id, config.now],

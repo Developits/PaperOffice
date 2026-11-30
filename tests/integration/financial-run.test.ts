@@ -16,7 +16,7 @@ let pool: Pool;
 beforeAll(async () => { pool = await migratedPool(); });
 afterAll(async () => { await pool.end(); });
 beforeEach(async () => { await pool.query('TRUNCATE financial_reservations, financial_periods, financial_control CASCADE'); });
-it.each(['server', 'lost-response'])('shares the cumulative run across OCR, Vertex and transport retries: %s', async mode => {
+it.each(['server', 'lost-response'])('retains cumulative holds and denies a later explicit invocation after uncertain delivery: %s', async mode => {
   const runId = randomUUID();
   await pool.query('INSERT INTO financial_runs(id,authorization_evidence) VALUES($1,$2)', [runId, 'SYNTHETIC_APPROVAL']);
   const base = 'https://synthetic.invalid';
@@ -34,7 +34,9 @@ it.each(['server', 'lost-response'])('shares the cumulative run across OCR, Vert
   const ocr = new DocumentAiRest({ baseUrl: base, projectId: 'p', location: 'eu', processorId: 'ocr', tokens: new StaticTokenProvider('synthetic'), financialGuard: guard, preflightScanner: syntheticPreflight }, { fetchImpl, baseDelayMs: 0, retries: 0 });
   await expect(ocr.process(Buffer.from('SYNTHETIC'), 'application/pdf')).rejects.toThrow();
   const ai = new VertexAiRest({ baseUrl: base, projectId: 'p', location: 'eu', modelId: 'synthetic', tokens: new StaticTokenProvider('synthetic'), financialGuard: guard, maxOutputTokens: 100 }, { fetchImpl, baseDelayMs: 0 });
-  await expect(ai.extract({ fullText: 'SYNTHETIC', pages: [{ pageNumber: 1, text: 'SYNTHETIC', confidence: 1 }], location: 'eu', schemaVersion: 'synthetic', processorVersion: 'synthetic' }, 'PASSPORT')).rejects.toThrow('FINANCIAL_RUN_DENIED');
+  const extract = () => ai.extract({ fullText: 'SYNTHETIC', pages: [{ pageNumber: 1, text: 'SYNTHETIC', confidence: 1 }], location: 'eu', schemaVersion: 'synthetic', processorVersion: 'synthetic' }, 'PASSPORT');
+  await expect(extract()).rejects.toThrow(mode === 'server' ? 'PROVIDER_ERROR' : 'PROVIDER_UNAVAILABLE');
+  await expect(extract()).rejects.toThrow('FINANCIAL_RUN_DENIED');
   expect(calls).toBe(2);
   expect(observed).toEqual([40, 80]);
   expect((await pool.query('SELECT count(*)::int FROM financial_reservations WHERE run_id=$1', [runId])).rows[0].count).toBe(2);

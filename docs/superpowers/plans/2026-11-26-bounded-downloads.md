@@ -14,6 +14,6 @@ Oversized header must cancel without reads; missing/lying headers must stop at b
 ### Task 1: shared bounded binary download
 - [x] Add failing streamed-response tests and run isolated RED.
 - [x] Implement counting reader, cancellation and bounded body deadline; reject redirect credentials/protocol drift.
-- [x] Pass configured limit through stageMedia to Meta/Gupshup/legacy OpenWA binary adapters; keep Easy API disabled.
+- [x] Pass configured limit through stageMedia to Meta/retired transport/legacy OpenWA binary adapters; keep Easy API disabled.
 - [x] Run isolated GREEN and full checks; rebuild ordinary worker and exercise real worker harness.
 - [x] Record exact scope/evidence and next numbered gates in TASKS/runbook. No commit.

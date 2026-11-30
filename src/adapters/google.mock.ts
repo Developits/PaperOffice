@@ -29,6 +29,7 @@ export const SHEET_HEADERS = [
   'Asylum Application URL', 'Mandatory Total', 'Mandatory Saved', 'Mandatory Exempt',
   'Missing Mandatory', 'Pending Review', 'Missing Optional', 'Progress Percent',
   'Application Status', 'Last Activity UTC', 'Last Sync UTC',
+  'Desired Program', 'Desired University', 'Desired City', 'Bachelor Syllabus URL', 'Sponsor Documents URL(s)',
 ] as const;
 
 const DOCUMENT_URL_HEADERS: Readonly<Record<string, string>> = {
@@ -43,6 +44,7 @@ const DOCUMENT_URL_HEADERS: Readonly<Record<string, string>> = {
   APPLICANT_TRC: 'Applicant TRC URL(s)', APPLICANT_VISA: 'Applicant Visa URL(s)',
   PARENTS_TRC: 'Parents TRC URL(s)', HOUSE_CONTRACT: 'House Contract URL',
   ASYLUM_APPLICATION: 'Asylum Application URL',
+  BACHELOR_SYLLABUS: 'Bachelor Syllabus URL', SPONSOR_DOCUMENTS: 'Sponsor Documents URL(s)',
 };
 
 export function documentUrlHeader(category: string): string {

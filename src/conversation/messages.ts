@@ -1,3 +1,4 @@
+import { handleDetails, isDetailsStep } from './onboarding-details.js';
 import { randomUUID } from 'node:crypto';
 import { pilotRecipientAllowed, canonicalPilotAddress } from '../security/live-pilot.js';
 import type { Pool, PoolClient } from 'pg';
@@ -75,6 +76,8 @@ interface AppRow {
   checklist_revision: number;
   student_id: string | null;
   owner_id: string | null;
+  onboarding_version: number;
+  onboarding_pending: Record<string, string>;
 }
 
 async function resolveAdminContact(
@@ -218,7 +221,7 @@ export async function handleInboundMessage(
       ? await queryOne<AppRow>(
         client,
         `SELECT id, status, onboarding_step, degree, current_country, visa_type,
-                locale, paused, revision, checklist_revision, student_id, owner_id
+                locale, paused, revision, checklist_revision, student_id, owner_id, onboarding_version, onboarding_pending
          FROM applications WHERE id=$1 FOR UPDATE`,
         [existingApplication],
       )
@@ -324,16 +327,16 @@ export async function handleInboundMessage(
       // 4. Text / button commands (suppressed completely while awaiting owner approval or passport sync).
       if (isPaused && text !== 'HELP') {
         kind = 'IGNORED';
-      } else if (text === 'PRIVACY_ACK') {
+      } else if (text === 'PRIVACY_ACK' && app.status === 'ONBOARDING' && app.owner_id === null && !(await privacyAcknowledged(client,app.id))) {
         await client.query(
-          `UPDATE applications SET status='AWAITING_PASSPORT', onboarding_step='DEGREE',
+          `UPDATE applications SET status='AWAITING_PASSPORT', onboarding_step='PASSPORT_FIRST', onboarding_version=2,
              privacy_notice_version=$2, privacy_ack_at=$3,
              revision=revision+1, updated_at=$3
            WHERE id=$1 AND status='ONBOARDING'`,
           [app.id, PRIVACY_NOTICE_VERSION, ctx.now],
         );
-        outboxKind = 'ONBOARDING_DEGREE';
-        payload = askDegreeMessage();
+        outboxKind = 'REQUEST_PASSPORT';
+        payload = 'Please send your PASSPORT bio page first (clear photo or PDF).';
         kind = 'PRIVACY_ACK';
       } else if (text === 'CONSENT_SENSITIVE') {
         if (await privacyAcknowledged(client, app.id)) {
@@ -348,6 +351,10 @@ export async function handleInboundMessage(
               : app.onboarding_step === 'COUNTRY' ? askCountryMessage()
                 : app.onboarding_step === 'VISA_TYPE' ? askVisaTypeMessage(true) : null;
           if (pendingQuestion !== null) payload += `\n${pendingQuestion}`;
+          if (app.onboarding_step === 'PASSPORT_FIRST') {
+            outboxKind = 'REQUEST_PASSPORT';
+            payload = 'Please send your PASSPORT bio page first (clear photo or PDF).';
+          }
           if (app.onboarding_step === 'READY' && app.status === 'AWAITING_PASSPORT') {
             const counts = await queryOne<{ mandatory: string; optional: string }>(client,
               `SELECT COUNT(*) FILTER (WHERE mandatory=1) AS mandatory,
@@ -629,6 +636,11 @@ export async function handleInboundMessage(
                   now: ctx.now,
                 });
               }
+            } else if (app.onboarding_version === 2 && (!app.current_country || !app.degree)) {
+              await client.query(`UPDATE documents SET state='CONFIRMED',confirmed_at=$2,updated_at=$2 WHERE id=$1`,[open.document_id,ctx.now]);
+              await client.query(`UPDATE applications SET status='ONBOARDING',onboarding_step='RESIDENCE',revision=revision+1,updated_at=$2 WHERE id=$1`,[app.id,ctx.now]);
+              outboxKind='ONBOARDING_COUNTRY';
+              payload=askCountryMessage(app.locale);
             } else {
               await client.query(
                 `UPDATE applications SET status='PASSPORT_SYNCING', revision=revision+1, updated_at=$2 WHERE id=$1`,
@@ -724,7 +736,10 @@ export async function handleInboundMessage(
         const parts = rawBody.slice('TYPE '.length).trim().toUpperCase().split(/\s+/);
         const category = parts[0] ?? '';
         const partCode = parts[1];
-        if ((CATEGORIES as readonly string[]).includes(category)) {
+        const sponsorRule = category === 'SPONSOR_DOCUMENTS'
+          ? await queryOne<{ required_parts_json: string[] }>(client, `SELECT required_parts_json FROM requirements WHERE application_id=$1 AND category='SPONSOR_DOCUMENTS' AND active=1`,[app.id]) : null;
+        const sponsorPartAllowed = category !== 'SPONSOR_DOCUMENTS' || (partCode !== undefined && !partCode.startsWith('STAFF_') && sponsorRule?.required_parts_json.includes(partCode));
+        if ((CATEGORIES as readonly string[]).includes(category) && sponsorPartAllowed) {
           const unclassified = await queryOne<{ id: string }>(
             client,
             `SELECT id FROM documents WHERE application_id=$1 AND state='NEEDS_CLASSIFICATION'
@@ -736,7 +751,7 @@ export async function handleInboundMessage(
               `UPDATE documents SET category=$2, state='STAGED', updated_at=$3 WHERE id=$1`,
               [unclassified.id, category, ctx.now],
             );
-            if (partCode && ['FRONT', 'BACK', 'FATHER', 'MOTHER', 'SINGLE'].includes(partCode)) {
+            if (partCode && (category === 'SPONSOR_DOCUMENTS' || ['FRONT', 'BACK', 'FATHER', 'MOTHER', 'SINGLE'].includes(partCode))) {
               await client.query(
                 `UPDATE document_parts SET part_code=$2 WHERE document_id=$1 AND part_code='SINGLE'`,
                 [unclassified.id, partCode],
@@ -747,6 +762,44 @@ export async function handleInboundMessage(
             kind = 'CLASSIFIED';
           }
         }
+      } else if (app.onboarding_version === 2 && (app.status === 'COLLECTING' || app.status === 'COMPLETE') && isDetailsStep(app.onboarding_step)) {
+        payload = await handleDetails(client, app, ctx, contactId, rawBody);
+        outboxKind = 'ONBOARDING_DETAILS';
+        kind = 'ONBOARDING_STEP';
+      } else if (app.onboarding_version === 2 && app.owner_id !== null && ['RESIDENCE','RESIDENCE_CONFIRM','DEGREE_V2','DEGREE_CONFIRM'].includes(app.onboarding_step ?? '')) {
+        const step = app.onboarding_step;
+        const routeToken = hmacToken(ctx.tokenKey, randomUUID()).slice(0,16);
+        const confirmsResidence = text === `CONFIRM_RESIDENCE ${app.onboarding_pending['token']?.toUpperCase()}`;
+        const confirmsDegree = text === `CONFIRM_DEGREE ${app.onboarding_pending['token']?.toUpperCase()}`;
+        if (step === 'RESIDENCE' || (step === 'RESIDENCE_CONFIRM' && !confirmsResidence)) {
+          const country = normalizeCountry(rawBody).code;
+          if (country) {
+            await client.query(`UPDATE applications SET onboarding_pending=$2,onboarding_step='RESIDENCE_CONFIRM',revision=revision+1 WHERE id=$1`, [app.id, JSON.stringify({ country, token: routeToken })]);
+            outboxKind = 'RESIDENCE_REVIEW';
+            payload = t(app.locale, `Current residence: ${country}. Reply CONFIRM_RESIDENCE ${routeToken} or send a correction.`, `বর্তমান বসবাসের দেশ: ${country}। সঠিক হলে CONFIRM_RESIDENCE ${routeToken} লিখুন অথবা সংশোধন করুন।`);
+          }
+        } else if (step === 'RESIDENCE_CONFIRM' && confirmsResidence && app.onboarding_pending['country']) {
+          await client.query(`UPDATE applications SET current_country=$2,onboarding_pending='{}',onboarding_step='DEGREE_V2',revision=revision+1 WHERE id=$1`, [app.id, app.onboarding_pending['country']]);
+          outboxKind = 'ONBOARDING_DEGREE';
+          payload = t(app.locale, askDegreeMessage(), 'কোন ডিগ্রির জন্য আবেদন করবেন? BACHELOR অথবা MASTER লিখুন।');
+        } else if ((step === 'DEGREE_V2' || step === 'DEGREE_CONFIRM') && (text === 'BACHELOR' || text === 'MASTER')) {
+          await client.query(`UPDATE applications SET onboarding_pending=$2,onboarding_step='DEGREE_CONFIRM',revision=revision+1 WHERE id=$1`, [app.id, JSON.stringify({ degree: text, token: routeToken })]);
+          outboxKind = 'DEGREE_REVIEW';
+          payload = t(app.locale, `Desired degree: ${text}. Reply CONFIRM_DEGREE ${routeToken} or send a correction.`, `কাঙ্ক্ষিত ডিগ্রি: ${text}। সঠিক হলে CONFIRM_DEGREE ${routeToken} লিখুন অথবা সংশোধন করুন।`);
+        } else if (step === 'DEGREE_CONFIRM' && confirmsDegree && ['BACHELOR','MASTER'].includes(app.onboarding_pending['degree'] ?? '') && app.current_country) {
+          const confirmed = await queryOne<{ id: string; document_id: string; document_revision: number }>(client, `SELECT c.id,c.document_id,c.document_revision FROM confirmations c JOIN documents d ON d.id=c.document_id WHERE c.application_id=$1 AND c.status='CONFIRMED' AND d.category='PASSPORT' AND d.state='CONFIRMED' ORDER BY c.created_at DESC LIMIT 1`, [app.id]);
+          if (confirmed) {
+            await client.query(`UPDATE applications SET degree=$2,status='PASSPORT_SYNCING',onboarding_step='POST_PASSPORT',onboarding_pending='{}',revision=revision+1 WHERE id=$1`, [app.id, app.onboarding_pending['degree']]);
+            const syncId = `sync:${confirmed.id}`;
+            await client.query(`INSERT INTO sync_jobs(id,application_id,document_id,confirmation_id,target_revision,state,checkpoint,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'QUEUED','CONFIRMED',$6,$6) ON CONFLICT(confirmation_id) DO NOTHING`, [syncId,app.id,confirmed.document_id,confirmed.id,confirmed.document_revision,ctx.now]);
+            await enqueueJob(client, { id: `job:${syncId}`, idempotencyKey: `sync:${syncId}`, applicationId: app.id, documentId: confirmed.document_id, kind: 'sync' });
+          } else {
+            await client.query(`UPDATE applications SET degree=$2,status='PASSPORT_RECOVERY',onboarding_step='POST_PASSPORT',onboarding_pending='{}',revision=revision+1 WHERE id=$1`,[app.id,app.onboarding_pending['degree']]);
+            outboxKind='PASSPORT_RECOVERY_REQUEST';
+            payload=t(app.locale,'Your confirmed passport upload is no longer available. Please send a fresh passport bio page for review and confirmation.','আপনার নিশ্চিত পাসপোর্ট ফাইলটি আর উপলব্ধ নেই। যাচাই ও নিশ্চিত করার জন্য আবার পাসপোর্টের বায়ো পেজ পাঠান।');
+          }
+        }
+        kind = 'ONBOARDING_STEP';
       } else if (app.onboarding_step === 'DEGREE' && (text === 'BACHELOR' || text === 'MASTER')) {
         await client.query(
           `UPDATE applications SET degree=$2, onboarding_step='INSIDE_ITALY',

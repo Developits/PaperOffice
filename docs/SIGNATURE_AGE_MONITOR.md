@@ -41,7 +41,7 @@ Additional checks ran with an empty environment and explicit tool PATH, scratch 
 - `npm run typecheck`: exit 0.
 - `npm run lint`: exit 0.
 - `npm run build -- --outDir /home/ubuntu/.hermes/cache/scratch/paperoffice-signature-monitor-dist`: exit 0.
-- `npm test -- --cache=false --fileParallelism=false`: 24 files, 184 tests passed. Known unrelated Gupshup fixture stderr remains `TypeError: pool.query is not a function`; output is not pristine.
+- `npm test -- --cache=false --fileParallelism=false`: 24 files, 184 tests passed. Known unrelated retired transport fixture stderr remains `TypeError: pool.query is not a function`; output is not pristine.
 - `git diff --check`: exit 0.
 
 No integration/e2e or native daemon matrix rerun: this isolated read-only CLI does not use PostgreSQL or invoke native parsers. Historical native evidence remains historical. No OpenCode calls, approval bypass, new sandbox, updater/network activation, host service changes, paid API calls, Google writes, live attachment enablement, commit or push. Scanner memory floor was not changed.

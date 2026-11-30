@@ -1,3 +1,4 @@
+import { runBatchAndDeferralSweep } from '../../src/jobs/batch.js';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,6 +56,24 @@ afterAll(async () => { await pool.end(); });
 beforeEach(async () => { await setup(); });
 
 describe('extraction job', () => {
+  it('allows only an approved recovery passport to reach extraction',async()=> {
+    const stagingKey=await setup('PASSPORT_RECOVERY');
+    await pool.query(`INSERT INTO owners(id,code,display_name,drive_root_id) VALUES('recovery-own','Own','Own','synthetic-root')`);
+    await pool.query(`UPDATE applications SET onboarding_version=2,onboarding_step='PASSPORT_FIRST',owner_id='recovery-own',owner_approved_at=$1 WHERE id='app-1'`,[now]);
+    await pool.query(`UPDATE documents SET category='PASSPORT' WHERE id='doc-1'`);
+    await pool.query(`INSERT INTO contact_applications(contact_id,application_id,authorization_state,relationship) VALUES('c1','app-1','AUTHORIZED','SELF')`);
+    const result=await runExtraction({pool,storage,storageKey:key,ocr:new MockDocumentAi(),ai:new MockVertexAi(),now},{applicationId:'app-1',documentId:'doc-1',stagingKey,documentType:'PASSPORT'});
+    expect(result.ok).toBe(true);
+    const batch=await runBatchAndDeferralSweep(pool,{fieldKey:key,tokenKey:key,now:new Date(now),batchQuietSeconds:10,reviewDeferSeconds:600});
+    expect(batch.activated).toBe(1);
+  });
+  it('holds non-passport extraction until the residence-aware checklist is ready',async()=> {
+    const stagingKey=await setup();
+    await pool.query(`UPDATE applications SET onboarding_version=2,onboarding_step='CONTACT_EMAIL' WHERE id='app-1'`);
+    const result=await runExtraction({ pool,storage,storageKey:key,ocr:new MockDocumentAi(),ai:new MockVertexAi(),now },{ applicationId:'app-1',documentId:'doc-1',stagingKey,documentType:'HSC_CERT' });
+    expect(result).toMatchObject({ok:false,reason:'ONBOARDING_NOT_READY'});
+    expect((await pool.query('SELECT count(*) FROM extractions')).rows[0].count).toBe('0');
+  });
   it('reserves derivative storage before OCR and denies without paid work on quota exhaustion', async () => {
     const stagingKey = await setup(); let calls = 0;
     const ocr = new MockDocumentAi();

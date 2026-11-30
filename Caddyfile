@@ -14,13 +14,6 @@
 		reverse_proxy api:3000
 	}
 
-	handle /webhooks/gupshup {
-		request_body {
-			max_size 256KB
-		}
-		reverse_proxy api:3000
-	}
-
 	handle /webhooks/whatsapp {
 		request_body {
 			max_size 256KB

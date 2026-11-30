@@ -92,7 +92,7 @@ export class DocumentAiRest implements OcrProvider {
       : `${base}:process`;
   }
 
-  async process(bytes: Buffer, mimeType: string): Promise<OcrResult> {
+  async process(bytes: Buffer, mimeType: string, authorizeAttempt?: () => Promise<void>): Promise<OcrResult> {
     const guard = this.config.financialGuard;
     if (!guard) throw new Error('FINANCIAL_GUARD_REQUIRED');
     const max = this.config.maxBytes ?? 15 * 1024 * 1024;
@@ -106,10 +106,13 @@ export class DocumentAiRest implements OcrProvider {
     const response = await requestJson<ProcessResponse>({
       url,
       authorizeAttempt: async () => {
+        await authorizeAttempt?.();
         await guard.authorize(url, bounds);
         // Recheck file/expiry after any database admission wait; retain the hold on denial.
         await this.config.tokens.validateToken?.(token);
+        await authorizeAttempt?.();
       },
+      retryOnlyRateLimit: true,
       redirect: 'error',
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },

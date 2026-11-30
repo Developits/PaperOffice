@@ -42,7 +42,7 @@ export function decodeOpenWaMediaId(mediaId: string): { chatId: string; messageI
   }
 }
 
-// Fail closed on an empty or placeholder secret, exactly like the Gupshup token check.
+// Fail closed on an empty or placeholder secret, rejecting unconfigured authentication.
 export function verifyOpenWaWebhookSignature(
   rawBody: Buffer,
   signatureHeader: string | undefined,

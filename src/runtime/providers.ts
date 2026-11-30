@@ -4,7 +4,6 @@ import { parseCsv } from '../config.js';
 import { disabledMedia, disabledOcr, disabledAi, disabledDrive, disabledSheets } from './disabled.js';
 import type { WhatsAppGateway } from '../adapters/whatsapp.js';
 import { RecordingWhatsappGateway } from '../adapters/whatsapp.js';
-import { GupshupWhatsappGateway } from '../adapters/gupshup-rest.js';
 import { OpenWaWhatsappGateway } from '../adapters/openwa-rest.js';
 import { OpenWaDeveloperMediaProvider, OpenWaV5MediaProvider } from '../adapters/openwa-developer-media.js';
 import { MetaWhatsappGateway } from '../adapters/whatsapp-rest.js';
@@ -96,17 +95,6 @@ export async function buildRuntimeProviders(config: Config, pool?: Pool): Promis
           : {}),
       })
       : openwa;
-  } else if (config.WHATSAPP_PROVIDER === 'gupshup') {
-    const allowedHosts = parseCsv(config.GUPSHUP_ALLOWED_MEDIA_HOSTS);
-    const gupshup = new GupshupWhatsappGateway({
-      baseUrl: config.GUPSHUP_BASE_URL,
-      apiKey: config.GUPSHUP_API_KEY,
-      appName: config.GUPSHUP_APP_NAME,
-      sourceNumber: config.GUPSHUP_SOURCE_NUMBER,
-      allowedMediaHosts: allowedHosts.length > 0 ? allowedHosts : ['filemanager.gupshup.io'],
-    });
-    whatsapp = gupshup;
-    media = gupshup;
   } else {
     const allowedHosts = parseCsv(config.META_ALLOWED_DOWNLOAD_HOSTS);
     const meta = new MetaWhatsappGateway({

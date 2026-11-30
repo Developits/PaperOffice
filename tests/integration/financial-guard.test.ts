@@ -134,7 +134,7 @@ function ocr(guard: FinancialGuard, fetchImpl: typeof fetch): DocumentAiRest {
   return new DocumentAiRest({ baseUrl: base, projectId: 'p', location: 'eu', processorId: 'ocr', tokens: new StaticTokenProvider('synthetic'),
     financialGuard: guard, preflightScanner: syntheticPreflight }, { fetchImpl, baseDelayMs: 0 });
 }
-it.each(['server', 'lost-response', 'malformed'])('holds every OCR transport attempt on %s and denies the next retry before fetch', async mode => {
+it.each(['server', 'lost-response', 'malformed'])('holds the ambiguous OCR attempt without automatically replaying %s', async mode => {
   let calls = 0;
   const observations: Array<{ redirect: unknown; held: number; snapshot: unknown }> = [];
   const fetchImpl: typeof fetch = async (_url, init) => {
@@ -145,8 +145,8 @@ it.each(['server', 'lost-response', 'malformed'])('holds every OCR transport att
     if (mode === 'lost-response') throw new Error('SYNTHETIC_LOST_RESPONSE');
     return new Response(mode === 'malformed' ? '{' : '{}', { status: mode === 'server' ? 503 : 200 });
   };
-  await expect(ocr(syntheticGuard(pool, [ocrScope], 200), fetchImpl).process(Buffer.from('synthetic'), 'application/pdf')).rejects.toThrow(mode === 'malformed' ? 'INVALID_JSON_RESPONSE' : 'FINANCIAL_BUDGET_EXHAUSTED');
-  expect(calls).toBe(mode === 'malformed' ? 1 : 2);
+  await expect(ocr(syntheticGuard(pool, [ocrScope], 200), fetchImpl).process(Buffer.from('synthetic'), 'application/pdf')).rejects.toThrow(mode === 'malformed' ? 'INVALID_JSON_RESPONSE' : mode === 'server' ? 'PROVIDER_ERROR' : 'PROVIDER_UNAVAILABLE');
+  expect(calls).toBe(1);
   observations.forEach((observation, i) => {
     expect(observation.redirect).toBe('error'); expect(observation.held).toBe((i + 1) * 200);
     expect(observation.snapshot).toMatchObject({ currency: 'EUR', upperBoundCents: 200 });

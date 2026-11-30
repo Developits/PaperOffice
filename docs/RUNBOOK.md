@@ -39,7 +39,6 @@ OpenWA itself runs privately on `127.0.0.1:2785` by default. Link a session in i
 - **OpenWA session disconnected**: Re-link the session in the OpenWA dashboard (QR/pairing code). Keep the session volume mounted so credentials survive restarts.
 - **Inbound files return `200 OK` without staging**: Expected when `DIRECT_SENSITIVE_MEDIA_ENABLED=false` (synthetic/safe local mode), or when OpenWA stored no media bytes for the message.
 - **Quick Tunnel URL changes on restart**: `trycloudflare.com` Quick Tunnel hostnames are ephemeral. After restarting `cloudflared`, update `PUBLIC_BASE_URL` and the OpenWA webhook URL.
-- **Gupshup fallback `403`**: Verify `GUPSHUP_WEBHOOK_TOKEN` and the `x-gupshup-webhook-token` header; see `docs/PROVIDER_SETUP.md`.
 
 ## OVH VPS deployment (portable production path)
 
@@ -49,7 +48,7 @@ OpenWA itself runs privately on `127.0.0.1:2785` by default. Link a session in i
    ```bash
    docker compose -f compose.yaml -f compose.prod.yaml up -d
    ```
-4. Update the OpenWA webhook URL to `https://<domain>/webhooks/openwa` (events `message.received`, `message.ack`, `message.failed`) with the production `OPENWA_WEBHOOK_SECRET`. If Gupshup is used as fallback, update its Callback URL to `https://<domain>/webhooks/gupshup` with `x-gupshup-webhook-token`.
+4. Update the OpenWA webhook URL to `https://<domain>/webhooks/openwa` (events `message.received`, `message.ack`, `message.failed`) with the production `OPENWA_WEBHOOK_SECRET`.
 5. Confirm `/healthz`, protected `/readyz` and `/metrics` (with `x-admin-token`), worker heartbeat, and scheduler sweeps.
 
 ## Backup and restore

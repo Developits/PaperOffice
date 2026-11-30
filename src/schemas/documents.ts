@@ -185,6 +185,8 @@ export const DOCUMENT_SCHEMAS: Readonly<Record<string, DocumentSchemaSpec>> = {
     category: 'OWN_PICTURE', fileOnly: true, fields: FILE_ONLY_FIELDS,
     dataMinimizationNote: 'File-only category; confirm presence and type only.',
   },
+  BACHELOR_SYLLABUS: { category: 'BACHELOR_SYLLABUS', fileOnly: true, fields: FILE_ONLY_FIELDS, dataMinimizationNote: 'Confirm bachelor syllabus file and type only.' },
+  SPONSOR_DOCUMENTS: { category: 'SPONSOR_DOCUMENTS', fileOnly: true, fields: FILE_ONLY_FIELDS, dataMinimizationNote: 'Staff defines applicant-specific parts; never infer sponsor requirements or extract third-party details.' },
   CV: {
     category: 'CV', fileOnly: true, fields: FILE_ONLY_FIELDS,
     dataMinimizationNote: 'File-only category; confirm presence and type only.',
@@ -250,6 +252,21 @@ export function buildVertexResponseSchema(documentType: string): Record<string, 
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const PARTIAL_DATE = /^\d{4}(-\d{2})?$/;
+const ISO3_CODE = /^[A-Z]{3}$/;
+const BOOLEAN_TEXT = /^(yes|no)$/i;
+
+const LEGACY_FIELD_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  PASSPORT: ['expiry_date'],
+  SSC_CERT: ['institution', 'gpa', 'grading_scale', 'passing_year'],
+  SSC_TRANSCRIPT: ['institution', 'gpa', 'grading_scale', 'passing_year'],
+  HSC_CERT: ['institution', 'gpa', 'grading_scale', 'passing_year'],
+  HSC_TRANSCRIPT: ['institution', 'gpa', 'grading_scale', 'passing_year'],
+  BACHELOR_CERT: ['gpa', 'passing_year'],
+  BACHELOR_TRANSCRIPT: ['gpa', 'passing_year'],
+  IELTS_LANGUAGE: ['test_name'],
+  MOI: ['institution', 'medium_language'],
+  ASYLUM_APPLICATION: ['proof_present'],
+};
 
 export interface SemanticValidationResult {
   readonly warnings: string[];
@@ -264,18 +281,44 @@ export function validateExtractedSemantics(
 ): SemanticValidationResult {
   const spec = schemaSpecFor(envelope.document_type);
   const warnings = [...envelope.warnings];
-  const fields: Record<string, ExtractedField> = { ...envelope.fields };
+  const allowedKeys = new Set<string>([
+    ...spec.fields.map((f) => f.key),
+    ...(LEGACY_FIELD_ALIASES[spec.category] ?? []),
+  ]);
+  const fields: Record<string, ExtractedField> = {};
+  for (const [key, value] of Object.entries(envelope.fields)) {
+    if (!allowedKeys.has(key)) {
+      warnings.push(`UNDECLARED_FIELD_STRIPPED:${key}`);
+      continue;
+    }
+    fields[key] = value;
+  }
   const normalizedOcr = ocrFullText.toLowerCase().replace(/\s+/g, ' ');
   const today = nowIso.slice(0, 10);
 
   for (const rule of spec.fields) {
     const field = fields[rule.key];
-    if (!field || field.status !== 'found') continue;
+    if (!field) continue;
+    if (field.status === 'not_found') {
+      if (field.reason === undefined || field.reason === null || field.reason.trim().length === 0) {
+        warnings.push(`MISSING_NOT_FOUND_REASON:${rule.key}`);
+      }
+      continue;
+    }
+    if (field.status !== 'found') continue;
 
-    if (field.evidence !== null && field.evidence.trim().length > 0 && normalizedOcr.length > 0) {
-      const snippet = field.evidence.toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
-      if (!normalizedOcr.includes(snippet)) {
-        warnings.push(`EVIDENCE_ANCHOR_UNVERIFIED:${rule.key}`);
+    if (field.value === null) {
+      warnings.push(`FOUND_WITH_NULL_VALUE:${rule.key}`);
+    }
+
+    if (normalizedOcr.length > 0 && !spec.fileOnly) {
+      if (field.evidence === null || field.evidence.trim().length === 0) {
+        warnings.push(`MISSING_EVIDENCE_ANCHOR:${rule.key}`);
+      } else {
+        const snippet = field.evidence.toLowerCase().replace(/\s+/g, ' ').slice(0, 40);
+        if (!normalizedOcr.includes(snippet)) {
+          warnings.push(`EVIDENCE_ANCHOR_UNVERIFIED:${rule.key}`);
+        }
       }
     }
 
@@ -284,6 +327,18 @@ export function validateExtractedSemantics(
         warnings.push(`INVALID_DATE_FORMAT:${rule.key}`);
       } else if (ISO_DATE.test(field.value) && rule.key.includes('expiry') && field.value < today) {
         warnings.push(`DOCUMENT_EXPIRED:${rule.key}`);
+      }
+    }
+
+    if (rule.type === 'iso3' && field.value !== null) {
+      if (typeof field.value !== 'string' || !ISO3_CODE.test(field.value.trim())) {
+        warnings.push(`INVALID_ISO3_CODE:${rule.key}`);
+      }
+    }
+
+    if (rule.type === 'boolean_text' && field.value !== null) {
+      if (typeof field.value !== 'string' || !BOOLEAN_TEXT.test(field.value.trim())) {
+        warnings.push(`INVALID_BOOLEAN_TEXT:${rule.key}`);
       }
     }
 

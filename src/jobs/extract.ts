@@ -1,4 +1,5 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
+import type { ExecutionOwnership } from './execution.js';
 import { randomUUID } from 'node:crypto';
 import { statfs } from 'node:fs/promises';
 import { reserveStaging, releaseStaging, finalizeStaging, type StagingQuotaLimits } from '../repositories/staging-quota.js';
@@ -14,6 +15,8 @@ import { withTransaction } from '../repositories/db.js';
 import { encryptField } from '../security/encryption.js';
 
 export interface ExtractContext {
+  readonly execution?: ExecutionOwnership;
+  readonly authorize?: (client?: PoolClient) => Promise<void>;
   readonly quota?: { root: string; limits: StagingQuotaLimits };
   readonly pool: Pool;
   readonly storage: StagingStorage;
@@ -43,9 +46,13 @@ export interface ExtractOutcome {
   readonly warnings?: readonly string[];
 }
 
-const GATED = ['AWAITING_OWNER_APPROVAL', 'PASSPORT_SYNCING', 'PASSPORT_RECOVERY'];
+const GATED = ['AWAITING_OWNER_APPROVAL', 'PASSPORT_SYNCING'];
 
 export async function runExtraction(ctx: ExtractContext, input: ExtractInput): Promise<ExtractOutcome> {
+  await ctx.execution?.assert();
+  const route = await ctx.pool.query<{ status: string; owner_id: string | null; owner_approved_at: string | null; onboarding_version: number; onboarding_step: string | null }>('SELECT status,owner_id,owner_approved_at,onboarding_version,onboarding_step FROM applications WHERE id=$1',[input.applicationId]);
+  if (route.rows[0]?.status === 'PASSPORT_RECOVERY' && (input.documentType !== 'PASSPORT' || !route.rows[0].owner_id || !route.rows[0].owner_approved_at)) return {ok:false,reason:'OWNER_GATE_BLOCKS_OCR'};
+  if (route.rows[0]?.onboarding_version === 2 && route.rows[0].onboarding_step !== 'READY' && input.documentType !== 'PASSPORT') return { ok:false,reason:'ONBOARDING_NOT_READY' };
   if (!ctx.quota || (input.documentType !== null && schemaSpecFor(input.documentType).fileOnly)) return runExtractionCore(ctx, input);
   const app = await ctx.pool.query<{ status: string }>('SELECT status FROM applications WHERE id=$1', [input.applicationId]);
   if (!app.rows[0]) return { ok: false, reason: 'APPLICATION_NOT_FOUND' };
@@ -75,6 +82,8 @@ async function runExtractionCore(ctx: ExtractContext, input: ExtractInput, reser
   if (!app.rows[0]) return { ok: false, reason: 'APPLICATION_NOT_FOUND' };
   if (GATED.includes(app.rows[0].status)) return { ok: false, reason: 'OWNER_GATE_BLOCKS_OCR' };
 
+  await ctx.execution?.assert();
+  await ctx.authorize?.();
   const bytes = await ctx.storage.read(input.stagingKey, ctx.storageKey);
   const mimeType = input.mimeType ?? 'application/pdf';
   const fieldKey = ctx.fieldKey ?? ctx.storageKey;
@@ -106,7 +115,11 @@ async function runExtractionCore(ctx: ExtractContext, input: ExtractInput, reser
     };
     warnings = [];
   } else {
-    const ocr = await ctx.ocr.process(bytes, mimeType);
+    await ctx.authorize?.();
+    const ocr = ctx.execution
+      ? await ctx.execution.provider(() => ctx.ocr.process(bytes, mimeType, ctx.authorize))
+      : await ctx.ocr.process(bytes, mimeType, ctx.authorize);
+    await ctx.authorize?.();
     ocrText = ocr.fullText;
     ocrVersion = ocr.processorVersion;
     pageCount = ocr.pages.length;
@@ -129,6 +142,8 @@ async function runExtractionCore(ctx: ExtractContext, input: ExtractInput, reser
       });
       if (classified.needsStudentSelection) {
         await withTransaction(ctx.pool, async (client) => {
+          await ctx.execution?.assert(client);
+          await ctx.authorize?.(client);
           await client.query(
             `UPDATE documents SET state='NEEDS_CLASSIFICATION', updated_at=$2 WHERE id=$1`,
             [input.documentId, ctx.now],
@@ -144,7 +159,11 @@ async function runExtractionCore(ctx: ExtractContext, input: ExtractInput, reser
       resolvedType = classified.category;
     }
 
-    const rawExtract = await ctx.ai.extract(ocr, resolvedType);
+    await ctx.authorize?.();
+    const rawExtract = ctx.execution
+      ? await ctx.execution.provider(() => ctx.ai.extract(ocr, resolvedType!, ctx.authorize))
+      : await ctx.ai.extract(ocr, resolvedType, ctx.authorize);
+    await ctx.authorize?.();
     inputTokens = rawExtract.usage?.inputTokens ?? null;
     outputTokens = rawExtract.usage?.outputTokens ?? null;
     const extraction = parseExtractionEnvelope(rawExtract);
@@ -172,6 +191,8 @@ async function runExtractionCore(ctx: ExtractContext, input: ExtractInput, reser
     ? (work: Parameters<typeof withTransaction>[1]) => finalizeStaging(ctx.pool, reservation.id, work)
     : (work: Parameters<typeof withTransaction>[1]) => withTransaction(ctx.pool, work);
   await commit(async (client) => {
+    await ctx.execution?.assert(client);
+    await ctx.authorize?.(client);
     const doc = await client.query<{ state: string }>(
       'SELECT state FROM documents WHERE id=$1 FOR UPDATE', [input.documentId],
     );

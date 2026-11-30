@@ -1,6 +1,6 @@
 # Provider setup checklist (no credentials in this repository)
 
-Primary WhatsApp transport is **OpenWA**, a self-hosted WhatsApp Web gateway (`WHATSAPP_PROVIDER=openwa`, webhook `POST /webhooks/openwa`). **Gupshup WhatsApp Business API** (`WHATSAPP_PROVIDER=gupshup`, `POST /webhooks/gupshup`) and **Meta Cloud API** (`WHATSAPP_PROVIDER=meta`, `POST /webhooks/whatsapp`) remain available as optional fallbacks. Keep all secrets out of source code, Git commits, Docker images, reports, and logs.
+Primary WhatsApp transport is **OpenWA**, a self-hosted WhatsApp Web gateway (`WHATSAPP_PROVIDER=openwa`, webhook `POST /webhooks/openwa`). Meta Cloud API remains an optional fallback. Keep all secrets out of source code, Git commits, Docker images, reports, and logs.
 
 ## Risk notice for OpenWA
 
@@ -8,7 +8,8 @@ OpenWA links a real WhatsApp account through the unofficial WhatsApp Web/Baileys
 
 ## Never do this
 
-- Do not paste API keys, OpenWA API keys, webhook secrets, Gupshup tokens, refresh tokens, service-account JSONs, database passwords, or real student passport data into chat, source, `.env.example`, reports, tests, Docker layers, or git commits.
+- Never paste credentials, tokens, service-account JSON, passwords or real student documents into chat, source, examples, reports, tests, Docker layers or Git.
+
 - Do not expose the OpenWA dashboard or API port to the public internet. Publish only the PaperOffice HTTPS endpoint through Caddy; keep OpenWA on a private Docker network or localhost.
 - Keep `DIRECT_SENSITIVE_MEDIA_ENABLED=false` during local synthetic testing.
 
@@ -16,16 +17,12 @@ OpenWA links a real WhatsApp account through the unofficial WhatsApp Web/Baileys
 
 | Purpose | Config name | Notes |
 |---|---|---|
-| WhatsApp transport | `WHATSAPP_PROVIDER` | `openwa` (primary), `gupshup`, or `meta` |
+| WhatsApp transport | `WHATSAPP_PROVIDER` | `openwa` (default) or `meta`; other values fail validation |
 | OpenWA base URL | `OPENWA_BASE_URL` | Default `http://127.0.0.1:2785`; must be reachable from the API/worker containers |
 | OpenWA API key | `OPENWA_API_KEY` | Sent as `X-API-Key`; create an operator key in the OpenWA dashboard |
 | OpenWA session id | `OPENWA_SESSION_ID` | The linked session UUID shown by OpenWA; webhook events from any other session are rejected |
 | OpenWA webhook secret | `OPENWA_WEBHOOK_SECRET` | Fail-closed HMAC-SHA256 secret; OpenWA sends `X-OpenWA-Signature: sha256=<hex>` |
 | OpenWA timeout | `OPENWA_TIMEOUT_MS` | Default `30000` |
-| Gupshup API key (fallback) | `GUPSHUP_API_KEY` | Sent in `apikey` header to `api.gupshup.io` when `PROVIDER_MODE=live` |
-| Gupshup app & source number | `GUPSHUP_APP_NAME`, `GUPSHUP_SOURCE_NUMBER` | App name and E.164 number without `+` |
-| Gupshup webhook secret | `GUPSHUP_WEBHOOK_TOKEN` | Validated via `x-gupshup-webhook-token` header (preferred) or `?token=` |
-| Allowed Gupshup media hosts | `GUPSHUP_ALLOWED_MEDIA_HOSTS` | Default `filemanager.gupshup.io` |
 | Admin WhatsApp numbers | `ADMIN_WA_ALLOWLIST` | Comma-separated E.164 admin phone numbers (without `+`) authorized to send `APPROVE ... Mukter\|Own` |
 | Admin operational CLI token | `ADMIN_OPERATIONS_TOKEN` | Protects `/readyz`, `/metrics`, and `scripts/admin-cli.ts` |
 | GCP Service Account JSON | `GOOGLE_APPLICATION_CREDENTIALS_FILE` | Used by `ServiceAccountTokenProvider` for Document AI & Vertex AI |
@@ -79,18 +76,11 @@ OpenWA links a real WhatsApp account through the unofficial WhatsApp Web/Baileys
 ### OpenWA feature limits in this adapter
 
 - WhatsApp interactive quick-reply buttons are not exposed by OpenWA. If a caller supplies buttons, the adapter renders their titles as a numbered text list. The current workflow sends text commands, so no production button id is lost.
-- Gupshup/Meta approved templates are not available. Template messages are sent as plain text; the outbox service-window policy still applies.
 - Delivery acknowledgements arrive as `message.ack` / `message.failed` and reconcile `UNKNOWN` outbox rows.
 
-## Gupshup fallback setup (optional)
-
-1. Set `WHATSAPP_PROVIDER=gupshup` and populate `GUPSHUP_API_KEY`, `GUPSHUP_APP_NAME`, `GUPSHUP_SOURCE_NUMBER`, `GUPSHUP_WEBHOOK_TOKEN`.
-2. In the Gupshup Dashboard configure the callback URL `https://<host>/webhooks/gupshup`, payload format `Gupshup format (v2)`, custom header `x-gupshup-webhook-token`, and events `Message`, `Enqueued`, `Failed`, `Sent`, `Delivered`, `Read`.
-3. Keep `GUPSHUP_ALLOWED_MEDIA_HOSTS=filemanager.gupshup.io` so inbound media downloads cannot target arbitrary hosts.
 
 ## Live / OVH VPS portability checklist
 
-1. Replace the Quick Tunnel URL with a permanent Caddy HTTPS domain. Route `/webhooks/openwa`, `/webhooks/gupshup` (if used), and `/healthz` to `api:3000`; never publish PostgreSQL or the OpenWA API port in `compose.yaml`.
 2. Run OpenWA on the same private network as the API/worker (or on `127.0.0.1`) and set `OPENWA_BASE_URL` accordingly.
 3. Mount `0600` read-only secret key files (`temp.key`, `field.key`, `passport.key`) and GCP/Workspace credentials.
 4. Configure the Document AI processor, Vertex AI model/location, Drive roots (`DRIVE_ROOT_MUKTER`, `DRIVE_ROOT_OWN`), and `SHEETS_ID` (`Students` tab).

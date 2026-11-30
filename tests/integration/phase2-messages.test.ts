@@ -22,6 +22,16 @@ afterAll(async () => { await pool.end(); });
 beforeEach(async () => { await resetDomainData(pool); });
 
 describe('inbound message handling', () => {
+  it('requests passport before any country degree or visa question', async () => {
+    const first = await handleInboundMessage(pool, ctx, message());
+    await handleInboundMessage(pool, ctx, message({ text: 'PRIVACY_ACK' }));
+    const app = await pool.query('SELECT onboarding_step,degree,current_country,visa_type FROM applications WHERE id=$1', [first.applicationId]);
+    expect(app.rows[0]).toEqual({ onboarding_step: 'PASSPORT_FIRST', degree: null, current_country: null, visa_type: null });
+    await handleInboundMessage(pool, ctx, message({ text: 'CONSENT_SENSITIVE' }));
+    const media = await handleInboundMessage(pool, ctx, message({ type: 'image', mediaId: 'passport' }));
+    expect(media.kind).toBe('MEDIA_STAGED');
+    expect((await pool.query('SELECT category FROM documents WHERE application_id=$1', [first.applicationId])).rows[0]?.category).toBe('PASSPORT');
+  });
   it('gives a privacy notice to a new contact without revealing any record', async () => {
     const event = message({ messageId: 'm1' });
     const result = await handleInboundMessage(pool, ctx, event);

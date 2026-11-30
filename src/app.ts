@@ -5,9 +5,6 @@ import type { Config } from './config.js';
 import { verifyWebhookSignature } from './security/signature.js';
 import { normalizeWebhook } from './conversation/webhook.js';
 import {
-  normalizeGupshupWebhook, verifyGupshupWebhookToken,
-} from './conversation/gupshup-webhook.js';
-import {
   normalizeOpenWaWebhook, verifyOpenWaWebhookSignature,
 } from './conversation/openwa-webhook.js';
 import { handleInboundMessage } from './conversation/messages.js';
@@ -33,9 +30,7 @@ export function createApp(deps: AppDependencies): Hono {
     service: 'PaperOffice',
     ok: true,
     whatsappProvider: config.WHATSAPP_PROVIDER,
-    webhook: config.WHATSAPP_PROVIDER === 'gupshup'
-      ? '/webhooks/gupshup'
-      : config.WHATSAPP_PROVIDER === 'openwa' ? '/webhooks/openwa' : '/webhooks/whatsapp',
+    webhook: config.WHATSAPP_PROVIDER === 'openwa' ? '/webhooks/openwa' : '/webhooks/whatsapp',
   }));
 
   app.get('/healthz', (c) => c.json({
@@ -101,26 +96,6 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json(snapshot());
   });
 
-  function safePayloadShape(payload: unknown): { eventType: string; subType: string; topKeys: string } {
-    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
-      return { eventType: 'non_object', subType: 'none', topKeys: '' };
-    }
-    const rec = payload as Record<string, unknown>;
-    const eventType = typeof rec['type'] === 'string' && ['message', 'message-event', 'user-event', 'system-event'].includes(rec['type']) ? rec['type'] : 'other';
-    const inner = rec['payload'];
-    const subType = typeof inner === 'object' && inner !== null && !Array.isArray(inner)
-      && typeof (inner as Record<string, unknown>)['type'] === 'string'
-      ? (['text', 'image', 'file', 'document', 'sent', 'delivered', 'read', 'failed', 'enqueued'].includes(String((inner as Record<string, unknown>)['type'])) ? String((inner as Record<string, unknown>)['type']) : 'other')
-      : 'none';
-    const topKeys = Object.keys(rec).filter((key) => ['type', 'app', 'payload', 'timestamp', 'version'].includes(key)).sort().join(',');
-    return { eventType, subType, topKeys };
-  }
-
-  function logGupshup(line: string): void {
-    // Strictly non-sensitive metadata only: no text, phone numbers, headers, or secrets.
-    console.log(`[gupshup-webhook] ${new Date().toISOString()} ${line}`);
-  }
-
   function logOpenWa(line: string): void {
     // Strictly non-sensitive metadata only: no text, chat ids, headers, or secrets.
     console.log(`[openwa-webhook] ${new Date().toISOString()} ${line}`);
@@ -131,118 +106,6 @@ export function createApp(deps: AppDependencies): Hono {
     const event = (payload as Record<string, unknown>)['event'];
     return typeof event === 'string' && ['test', 'session.status', 'message.received', 'message.ack', 'message.failed'].includes(event)
       ? event : 'other';
-  }
-
-  // --- Gupshup WhatsApp Webhook (optional fallback) ---
-  if (config.WHATSAPP_PROVIDER === 'gupshup') {
-    app.get('/webhooks/gupshup', (c) => {
-      const started = Date.now();
-      if (!verifyGupshupWebhookToken(
-        config.GUPSHUP_WEBHOOK_TOKEN,
-        c.req.query('token'),
-        c.req.header('x-gupshup-webhook-token'),
-      )) {
-        increment('webhook.gupshup.rejected');
-        increment('webhook.gupshup.rejected.token');
-        logGupshup(`method=GET status=403 reason=TOKEN_MISMATCH ms=${Date.now() - started}`);
-        return c.text('Forbidden', 403);
-      }
-      increment('webhook.gupshup.probe');
-      logGupshup(`method=GET status=200 reason=PROBE_OK ms=${Date.now() - started}`);
-      return c.text('OK');
-    });
-
-    app.post('/webhooks/gupshup', async (c) => {
-      const started = Date.now();
-      if (!verifyGupshupWebhookToken(
-        config.GUPSHUP_WEBHOOK_TOKEN,
-        c.req.query('token'),
-        c.req.header('x-gupshup-webhook-token'),
-      )) {
-        increment('webhook.gupshup.rejected');
-        increment('webhook.gupshup.rejected.token');
-        logGupshup(`method=POST status=403 reason=TOKEN_MISMATCH ms=${Date.now() - started}`);
-        return c.text('Forbidden', 403);
-      }
-
-      const rawBuf = await readBoundedBody(c.req.raw);
-      if (rawBuf === null) {
-        increment('webhook.gupshup.rejected');
-        increment('webhook.gupshup.rejected.oversize');
-        logGupshup(`method=POST status=413 reason=BODY_TOO_LARGE ms=${Date.now() - started}`);
-        return c.text('Payload too large', 413);
-      }
-      const rawText = rawBuf.toString('utf8').trim();
-      // Gupshup dashboard callback verification may send an empty body or `{}` probe.
-      if (rawText.length === 0 || rawText === '{}') {
-        increment('webhook.gupshup.probe');
-        logGupshup(`method=POST status=200 reason=EMPTY_PROBE ms=${Date.now() - started}`);
-        return c.text('');
-      }
-
-      let payload: unknown;
-      try {
-        payload = JSON.parse(rawText);
-      } catch {
-        increment('webhook.gupshup.bad_request');
-        logGupshup(`method=POST status=400 reason=BAD_JSON ms=${Date.now() - started}`);
-        return c.text('Bad request', 400);
-      }
-
-      const shape = safePayloadShape(payload);
-      const normalized = normalizeGupshupWebhook(payload, {
-        ...(config.GUPSHUP_APP_NAME.length > 0 ? { appName: config.GUPSHUP_APP_NAME } : {}),
-      });
-      if (!normalized.accepted) {
-        increment('webhook.gupshup.rejected');
-        const status = normalized.reason === 'WRONG_APP' ? 403 : 400;
-        increment(normalized.reason === 'WRONG_APP'
-          ? 'webhook.gupshup.rejected.wrong_app'
-          : 'webhook.gupshup.rejected.invalid_payload');
-        logGupshup(
-          `method=POST status=${status} reason=${normalized.reason ?? 'REJECTED'}`
-          + ` eventType=${shape.eventType} subType=${shape.subType} topKeys=${shape.topKeys}`
-          + ` ms=${Date.now() - started}`,
-        );
-        return c.text(status === 403 ? 'Forbidden' : 'Bad request', status);
-      }
-      increment('webhook.gupshup.accepted');
-      increment(`webhook.gupshup.event.${shape.eventType}`);
-
-      let persisted = 0;
-      const outcomes: string[] = [];
-      for (const event of normalized.events) {
-        if (event.kind === 'status') {
-          const updated = await applyProviderStatus(pool, event.statusId, event.status, { fieldKey, livePilotWaAllowlist: config.LIVE_PILOT_WA_ALLOWLIST });
-          outcomes.push(`status:${['sent', 'delivered', 'read', 'failed', 'pending', 'enqueued'].includes(event.status) ? event.status : 'other'}:${updated ? 'updated' : 'noop'}`);
-        } else {
-          const res = await handleInboundMessage(pool, {
-            livePilotWaAllowlist: config.LIVE_PILOT_WA_ALLOWLIST,
-            waHmacKey,
-            passportHmacKey: waHmacKey,
-            fieldKey,
-            keyVersion: config.KEY_VERSION,
-            tokenKey: fieldKey,
-            adminAllowlist,
-            sensitiveMediaEnabled: config.DIRECT_SENSITIVE_MEDIA_ENABLED,
-            reviewDeferSeconds: config.REVIEW_DEFER_SECONDS,
-            tempRetentionDays: config.TEMP_RETENTION_DAYS,
-            now: clock(),
-          }, event);
-          if (res.accepted) persisted += 1;
-          outcomes.push(`msg:${event.type}:${res.kind}`);
-        }
-      }
-      logGupshup(
-        `method=POST status=200 reason=OK eventType=${shape.eventType} subType=${shape.subType}`
-        + ` events=${normalized.events.length} persisted=${persisted}`
-        + (outcomes.length > 0 ? ` outcomes=${outcomes.join(',')}` : '')
-        + ` ms=${Date.now() - started}`,
-      );
-      // Fast 200 ACK immediately after durable PostgreSQL commit.
-      return c.text('');
-    });
-
   }
 
   // --- OpenWA self-hosted WhatsApp gateway (primary channel — POST /webhooks/openwa) ---

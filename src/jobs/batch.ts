@@ -1,3 +1,4 @@
+import { documentLabel } from '../domain/sheet-mapping.js';
 import type { Pool } from 'pg';
 import type { Locale, RequirementStatus } from '../domain/enums.js';
 import { decryptField } from '../security/encryption.js';
@@ -82,7 +83,9 @@ export async function runBatchAndDeferralSweep(
      ) e ON true
      WHERE d.state = 'AWAITING_CONFIRMATION'
        AND a.paused = 0
-       AND a.status NOT IN ('AWAITING_OWNER_APPROVAL','PASSPORT_SYNCING','PASSPORT_RECOVERY','ARCHIVED')
+       AND a.status NOT IN ('AWAITING_OWNER_APPROVAL','PASSPORT_SYNCING','ARCHIVED')
+       AND (a.status<>'PASSPORT_RECOVERY' OR (d.category='PASSPORT' AND a.owner_id IS NOT NULL AND a.owner_approved_at IS NOT NULL))
+       AND (a.onboarding_version<>2 OR a.onboarding_step='READY' OR d.category='PASSPORT')
        AND NOT EXISTS (
          SELECT 1 FROM confirmations c WHERE c.contact_id = ca.contact_id AND c.status = 'OPEN'
        )
@@ -200,9 +203,9 @@ export async function buildLocalizedStatusSummary(
   locale: Locale,
 ): Promise<string> {
   const reqRows = await pool.query<{
-    category: string; mandatory: number; status: RequirementStatus;
+    category: string; mandatory: number; status: RequirementStatus; required_parts_json: string[];
   }>(
-    `SELECT category, mandatory, status FROM requirements
+    `SELECT category, mandatory, status,required_parts_json FROM requirements
      WHERE application_id=$1 AND active=1 ORDER BY mandatory DESC, category`,
     [applicationId],
   );
@@ -230,16 +233,21 @@ export async function buildLocalizedStatusSummary(
     reqRows.rows.map((r) => ({ category: r.category, mandatory: r.mandatory === 1, status: r.status })),
     Number(conflictsRow?.count ?? 0),
   );
+  const label = (r: {category:string;required_parts_json:string[]}) => {
+    if (!['PARENTS_TRC','SPONSOR_DOCUMENTS'].includes(r.category)) return documentLabel(r.category);
+    const parts=r.required_parts_json ?? [];
+    return `${documentLabel(r.category)} (${parts.some(p=>p.startsWith('STAFF_')) ? (locale==='bn' ? 'কর্মীদের পর্যালোচনা প্রয়োজন' : 'staff review required') : parts.join(', ')})`;
+  };
   return formatProgressSummary(locale, progress, {
     missingMandatory: reqRows.rows
       .filter((r) => r.mandatory === 1 && r.status !== 'SAVED' && r.status !== 'PARTIAL')
-      .map((r) => r.category),
+      .map(label),
     partialCategories: reqRows.rows
       .filter((r) => r.status === 'PARTIAL')
-      .map((r) => r.category),
+      .map(label),
     missingOptional: reqRows.rows
       .filter((r) => r.mandatory === 0 && r.status !== 'SAVED')
-      .map((r) => r.category),
+      .map(label),
     deferredCount: Number(deferredRow?.count ?? 0),
     missingContacts,
   });

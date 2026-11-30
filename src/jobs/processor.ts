@@ -199,11 +199,11 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
       }
 
       // Trigger extraction only if passport stage (for passport) or post-gate COLLECTING/COMPLETE.
-      const app = await queryOne<{ status: string }>(
-        deps.pool, 'SELECT status FROM applications WHERE id=$1', [job.applicationId],
+      const app = await queryOne<{ status: string; onboarding_version: number; onboarding_step: string | null }>(
+        deps.pool, 'SELECT status,onboarding_version,onboarding_step FROM applications WHERE id=$1', [job.applicationId],
       );
       const canExtractNow = app !== null && (
-        app.status === 'COLLECTING'
+        (app.status === 'COLLECTING' && (app.onboarding_version !== 2 || app.onboarding_step === 'READY'))
         || app.status === 'COMPLETE'
         || ((app.status === 'AWAITING_PASSPORT' || app.status === 'PASSPORT_RECOVERY') && doc?.category === 'PASSPORT')
       );
@@ -233,6 +233,27 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
       if (!doc || !part?.staging_key) return;
 
       const extracted = await withOcrSlot(() => runExtraction({
+        ...(job.execution ? { execution: job.execution } : {}),
+        authorize: async (client) => {
+          await job.execution?.assert(client);
+          const db = client ?? deps.pool;
+          const current = await db.query<{ contact_id: string; state: string; revision: number; status: string; privacy_ack_at: Date | null; onboarding_version: number; onboarding_step: string | null }>(
+            `SELECT i.contact_id,d.state,d.revision,a.status,a.privacy_ack_at,a.onboarding_version,a.onboarding_step
+             FROM documents d JOIN applications a ON a.id=d.application_id
+             JOIN inbound_messages i ON i.id=d.source_message_id AND i.application_id=a.id
+             WHERE d.id=$1 AND a.id=$2${client ? ' FOR UPDATE OF d,a' : ''}`, [job.documentId, job.applicationId]);
+          const row = current.rows[0];
+          const consent = row ? await db.query<{ state: string }>(
+            `SELECT state FROM consent_records WHERE application_id=$1 AND contact_id=$2
+             AND purpose='SENSITIVE_MEDIA'${client ? ' FOR SHARE' : ''}`, [job.applicationId, row.contact_id]) : null;
+          if (!row || !row.privacy_ack_at || !consent?.rows.some((r) => r.state === 'GRANTED')
+              || row.revision !== doc.revision || !['STAGED','VALIDATED','RETRYABLE_ERROR','NEEDS_CLASSIFICATION'].includes(row.state)
+              || !['COLLECTING','COMPLETE','AWAITING_PASSPORT','PASSPORT_RECOVERY'].includes(row.status)
+              || (['AWAITING_PASSPORT','PASSPORT_RECOVERY'].includes(row.status) && doc.category !== 'PASSPORT')
+              || (row.onboarding_version === 2 && row.onboarding_step !== 'READY' && doc.category !== 'PASSPORT')) {
+            throw Object.assign(new Error('EXTRACTION_AUTHORIZATION_REVOKED'), { code: 'EXTRACTION_AUTHORIZATION_REVOKED', retryable: false });
+          }
+        },
         pool: deps.pool,
         storage: deps.providers.storage,
         storageKey: deps.storageKey,
@@ -249,6 +270,7 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
         ...(part.mime_type !== null ? { mimeType: part.mime_type } : {}),
       }));
 
+      await job.execution?.assert();
       if (!extracted.ok) {
         increment('jobs.extract.blocked');
         return;
@@ -347,7 +369,8 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
       }
 
       // After passport sync completes, release early staged attachments for extraction.
-      if (result.ok && category === 'PASSPORT') {
+      const collectionReady = await queryOne<{ onboarding_version: number; onboarding_step: string | null }>(deps.pool,'SELECT onboarding_version,onboarding_step FROM applications WHERE id=$1',[job.applicationId]);
+      if (result.ok && category === 'PASSPORT' && (collectionReady?.onboarding_version !== 2 || collectionReady.onboarding_step === 'READY')) {
         const stagedDocs = await deps.pool.query<{ id: string }>(
           `SELECT id FROM documents WHERE application_id=$1 AND state='STAGED' ORDER BY queue_sequence NULLS LAST, created_at`,
           [job.applicationId],

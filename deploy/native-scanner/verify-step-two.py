@@ -21,7 +21,6 @@ for label, command in steps:
     evidence['commands'].append(entry)
     if label == 'source-checks':
         entry['testSummaries'] = re.findall(r'Tests\s+(\d+) passed',re.sub(r'\x1b\[[0-9;]*m','',result.stdout))
-        entry['knownGupshupFixtureStderr'] = 'TypeError: pool.query is not a function' in result.stdout
     if label == 'image-fixtures' and result.returncode == 0: evidence['steps']['imageFixtures'] = json.loads(result.stdout)
     if label in ('worker-images','worker-downloads'):
         path = SCRATCH/('po-step-two-worker-images.json' if label == 'worker-images' else 'po-step-two-worker-downloads.json')

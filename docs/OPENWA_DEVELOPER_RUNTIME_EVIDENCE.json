@@ -365,7 +365,7 @@
     "lint": true,
     "build": true,
     "log": "/home/ubuntu/.hermes/cache/scratch/po-openwa-selector-full.log",
-    "knownStderr": "Existing passing Gupshup pool.query is not a function"
+    "knownStderr": "Existing passing retired transport pool.query is not a function"
   },
   "redEvidence": {
     "factory": "/home/ubuntu/.hermes/cache/scratch/po-openwa-selector-red.log",

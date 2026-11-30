@@ -7,7 +7,7 @@ import { queryOne, withTransaction } from '../repositories/db.js';
 import { hmacToken } from '../security/hmac.js';
 import { ownerForCode } from '../domain/owners.js';
 import type { Locale } from '../domain/enums.js';
-import { t } from './i18n.js';
+import { t, askCountryMessage } from './i18n.js';
 
 export interface AdminApprovalCommand {
   readonly kind: 'APPROVE';
@@ -154,6 +154,19 @@ export async function handleAdminMessage(
           now: input.now,
         });
       }
+      return { accepted: true, reason: 'OK' };
+    }
+
+    const route = await queryOne<{ onboarding_version: number; degree: string | null; current_country: string | null }>(client,
+      'SELECT onboarding_version,degree,current_country FROM applications WHERE id=$1', [found.application_id]);
+    if (route?.onboarding_version === 2 && (!route.degree || !route.current_country)) {
+      await client.query(`UPDATE applications SET status='ONBOARDING',onboarding_step='RESIDENCE',revision=revision+1,updated_at=$2 WHERE id=$1`, [found.application_id, input.now]);
+      const student = await queryOne<{ contact_id: string }>(client, `SELECT contact_id FROM contact_applications WHERE application_id=$1 AND authorization_state='AUTHORIZED' LIMIT 1`, [found.application_id]);
+      if (student) await enqueueOutboxMessage(client, {
+        id: `outbox:route:${command.caseId}`, idempotencyKey: `route:${command.caseId}`,
+        contactId: student.contact_id, applicationId: found.application_id, messageKind: 'ONBOARDING_COUNTRY',
+        payload: askCountryMessage(app.rows[0]?.locale), fieldKey: ctx.fieldKey, keyVersion: ctx.keyVersion, now: input.now,
+      });
       return { accepted: true, reason: 'OK' };
     }
 

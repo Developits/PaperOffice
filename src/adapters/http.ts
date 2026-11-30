@@ -16,6 +16,8 @@ export class ProviderHttpError extends Error {
 }
 
 export interface ProviderRequest {
+  /** Paid non-idempotent calls may retry explicit throttling, never uncertain delivery. */
+  readonly retryOnlyRateLimit?: boolean;
   readonly authorizeAttempt?: () => Promise<void>;
   readonly url: string;
   readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH';
@@ -100,7 +102,7 @@ export async function requestRaw(
           retryAfterMs(response.headers.get('retry-after')),
         );
         lastError = error;
-        if ((error.code === 'RATE_LIMIT' || error.code === 'SERVER') && attempt < retries) continue;
+        if ((error.code === 'RATE_LIMIT' || (!request.retryOnlyRateLimit && error.code === 'SERVER')) && attempt < retries) continue;
         throw error;
       }
       return { status: response.status, body, headers: response.headers };
@@ -110,7 +112,7 @@ export async function requestRaw(
       lastError = new ProviderHttpError(
         name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK', 'PROVIDER_UNAVAILABLE', null, null,
       );
-      if (attempt < retries) continue;
+      if (!request.retryOnlyRateLimit && attempt < retries) continue;
       throw lastError;
     }
   }

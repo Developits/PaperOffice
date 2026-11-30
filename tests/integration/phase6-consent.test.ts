@@ -43,15 +43,15 @@ function mediaMessage(id: string): NormalizedMessage {
 }
 
 describe('sensitive media admission', () => {
-  it('resumes the pending degree question when consent is given early', async () => {
+  it('requests passport when consent is given early', async () => {
     await handleInboundMessage(pool, ctx, message('early-start', 'START'));
     await handleInboundMessage(pool, ctx, message('early-ack', 'PRIVACY_ACK'));
     await handleInboundMessage(pool, ctx, message('early-consent', 'CONSENT_SENSITIVE'));
     const row = (await pool.query<{ cipher_minimal_payload: string }>(
       'SELECT cipher_minimal_payload FROM outbox WHERE id=$1', ['outbox:early-consent'])).rows[0]!;
-    expect(decryptField(row.cipher_minimal_payload, key)).toContain('BACHELOR or MASTER');
+    expect(decryptField(row.cipher_minimal_payload, key)).toContain('Please send your PASSPORT');
   });
-  it.each([['NO', 'Bangladesh'], ['YES', 'FAMILY']])('teaches explicit consent before requesting passport after %s', async (location, countryOrVisa) => {
+  it('teaches explicit consent before requesting passport without preliminary filters', async () => {
     const reply = async (id: string) => {
       const result = await pool.query<{ cipher_minimal_payload: string }>('SELECT cipher_minimal_payload FROM outbox WHERE id=$1', [`outbox:${id}`]);
       return decryptField(result.rows[0]!.cipher_minimal_payload, key);
@@ -59,16 +59,10 @@ describe('sensitive media admission', () => {
     const first = await handleInboundMessage(pool, ctx, message('journey-start', 'START'));
     expect(await reply('journey-start')).toContain('PRIVACY_ACK');
     await handleInboundMessage(pool, ctx, message('journey-ack', 'PRIVACY_ACK'));
-    expect(await reply('journey-ack')).toContain('BACHELOR');
-    await handleInboundMessage(pool, ctx, message('journey-degree', 'BACHELOR'));
-    expect(await reply('journey-degree')).toContain('YES or NO');
-    await handleInboundMessage(pool, ctx, message('journey-location', location!));
-    expect(await reply('journey-location')).toContain(location === 'NO' ? 'country' : 'FAMILY');
-    await handleInboundMessage(pool, ctx, message('journey-ready', countryOrVisa!));
-    const prompt = await reply('journey-ready');
+    const prompt = await reply('journey-ack');
     expect(prompt).toContain('CONSENT_SENSITIVE');
     expect(prompt).toContain('STOP');
-    expect(prompt).toContain('withdraw');
+    expect(prompt).not.toContain('BACHELOR');
     expect(prompt).not.toContain('Please send your PASSPORT');
     expect(await hasValidSensitiveMediaConsent(pool, { applicationId: first.applicationId!, contactId: first.contactId })).toBe(false);
     expect((await handleInboundMessage(pool, ctx, mediaMessage('journey-denied'))).kind).toBe('POLICY_BLOCKED');

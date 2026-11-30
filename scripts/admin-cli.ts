@@ -1,3 +1,4 @@
+import { defineSponsorRequirements } from '../src/conversation/contact-fields.js';
 import { randomUUID } from 'node:crypto';
 import { loadConfig } from '../src/config.js';
 import { createPool, queryOne, withTransaction } from '../src/repositories/db.js';
@@ -5,7 +6,7 @@ import { loadKeyFile } from '../src/security/keys.js';
 import { decryptField, encryptField } from '../src/security/encryption.js';
 import { hmacToken } from '../src/security/hmac.js';
 import { approveAssignment } from '../src/repositories/records.js';
-import { enqueueJob } from '../src/repositories/ledger.js';
+import { enqueueJob, requeueJob, resolveUncertainProviderJob } from '../src/repositories/ledger.js';
 import { ownerForCode } from '../src/domain/owners.js';
 import { CATEGORIES } from '../src/domain/enums.js';
 import { sheetHeaderToFieldKey } from '../src/domain/sheet-mapping.js';
@@ -46,25 +47,30 @@ try {
     await audit(arg1, 'RESUMED', arg1, 'OK');
     console.log(`resumed ${arg1}`);
   } else if (command === 'retry' && arg1) {
-    await pool.query(
-      `UPDATE jobs SET state='RETRY', next_attempt_at=now(), lease_token=NULL,
-         lease_until=NULL, published_at=NULL, updated_at=now()
-       WHERE id=$1 AND state IN ('DEAD','RETRY')`,
-      [arg1],
-    );
-    await pool.query(
-      `UPDATE sync_jobs SET state='RETRY', next_attempt_at=now(), lease_token=NULL,
-         lease_until=NULL, updated_at=now()
-       WHERE id=$1 AND state IN ('REVIEW','RETRY')`,
-      [arg1],
-    );
+    await withTransaction(pool, async (client) => {
+      await requeueJob(client, arg1);
+      await client.query(
+        `UPDATE sync_jobs SET state='RETRY', next_attempt_at=now(), lease_token=NULL,
+           lease_until=NULL, updated_at=now()
+         WHERE id=$1 AND state IN ('REVIEW','RETRY')`,
+        [arg1],
+      );
+    });
     await audit(null, 'REQUEUED', arg1, 'OK');
     console.log(`requeued ${arg1}`);
+  } else if (command === 'resolve-uncertain-job' && arg1 && arg2) {
+    const resolved = await withTransaction(pool, (client) => resolveUncertainProviderJob(client, arg1, arg2));
+    if (!resolved) throw new Error('UNCERTAIN_JOB_NOT_FOUND');
+    console.log(`resolved uncertain provider marker for ${arg1}`);
   } else if (command === 'list-stuck') {
-    const result = await pool.query<{ id: string; state: string; kind: string }>(
-      `SELECT id, state, 'sync_job' AS kind FROM sync_jobs WHERE state IN ('REVIEW','RETRY')
+    const result = await pool.query<{
+      id: string; state: string; kind: string; last_error_code: string | null; provider_pending: boolean;
+    }>(
+      `SELECT id, state, 'sync_job' AS kind, last_error_code, false AS provider_pending
+         FROM sync_jobs WHERE state IN ('REVIEW','RETRY')
        UNION ALL
-       SELECT id, state, 'job' AS kind FROM jobs WHERE state='DEAD'`,
+       SELECT id, state, 'job' AS kind, last_error_code, provider_pending
+         FROM jobs WHERE state='DEAD' OR provider_pending`,
     );
     console.log(JSON.stringify(result.rows, null, 2));
   } else if (command === 'list-quarantined') {
@@ -175,6 +181,9 @@ try {
     });
     await audit(arg2, 'CONTACT_LINKED', arg1, 'OK');
     console.log(`linked contact ${arg1} -> ${arg2}`);
+  } else if (command === 'set-sponsor-parts' && arg1 && arg2 && arg3) {
+    await defineSponsorRequirements(pool,arg1,arg2.split(','),arg3);
+    console.log(`defined sponsor requirements for ${arg1}`);
   } else if (command === 'set-parent-trc' && arg1 && arg2) {
     const parent = arg2.toUpperCase();
     if (!['FATHER', 'MOTHER'].includes(parent)) throw new Error('PARENT_MUST_BE_FATHER_OR_MOTHER');
@@ -232,12 +241,14 @@ try {
       '  pause <applicationId> [reason]',
       '  resume <applicationId>',
       '  retry <jobOrSyncJobId>',
+      '  resolve-uncertain-job <jobId> <reason>',
       '  list-stuck',
       '  list-quarantined',
       '  list-conflicts',
       '  resolve-conflict <conflictId> <SHEET|DB|DISMISS>',
       '  reclassify <documentId> <CATEGORY> [partCode]',
       '  link-contact <contactId> <applicationId>',
+      '  set-sponsor-parts <applicationId> <PART_A,PART_B> <REASON_CODE>',
       '  set-parent-trc <applicationId> <FATHER|MOTHER> [reason]',
       '  approve-owner <requestId> <Mukter|Own> <adminContactId>',
       '  delete-student <studentId> [reason]',

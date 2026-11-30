@@ -72,7 +72,7 @@ All 12 cases passed. Every case asserted two production-provider GETs, zero unex
 
 Native daemon peak was 1037213696 bytes in this run, under its 1536 MiB cap; this is not representative load benchmarking. Validator cap is 256 MiB, app 384 MiB, PostgreSQL 256 MiB; native services have NetworkMode=none, no published ports, no app environment variables or app mounts. Assertions inspect those exact containers, not merely Compose text.
 
-Fresh combined checks: typecheck, lint and build exit 0; unit **23 files / 171 tests**, integration **23 files / 78 tests**, e2e **1 file / 2 tests**, all pass. Existing unrelated Gupshup unit fixture still prints `TypeError: pool.query is not a function`; assertions pass but stderr is not pristine. Prior transcript records transport/config/service test-first RED→GREEN cycles; resumed acceptance freshly demonstrated absence RED, rebuilt images and successful GREEN.
+Fresh combined checks: typecheck, lint and build exit 0; unit **23 files / 171 tests**, integration **23 files / 78 tests**, e2e **1 file / 2 tests**, all pass. Existing unrelated retired transport unit fixture still prints `TypeError: pool.query is not a function`; assertions pass but stderr is not pristine. Prior transcript records transport/config/service test-first RED→GREEN cycles; resumed acceptance freshly demonstrated absence RED, rebuilt images and successful GREEN.
 
 Live worker readback confirmed `LIVE_MESSAGING_ONLY=true`, `DIRECT_SENSITIVE_MEDIA_ENABLED=false` and configured developer allowlist (value never printed). Pilot IDs/start times unchanged; all named disposable resources removed. Images are retained local evaluation artifacts, not production release pins. No commit or push.
 

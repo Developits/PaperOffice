@@ -18,6 +18,7 @@
     "admin:cli": "tsx scripts/admin-cli.ts",
     "backup": "tsx scripts/backup.ts",
     "restore:verify": "tsx scripts/restore-verify.ts",
+    "benchmark:extraction": "tsx scripts/benchmark-extraction.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",

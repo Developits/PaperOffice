@@ -20,7 +20,7 @@ describe('migration 0001', () => {
   it('applies all 28 domain tables idempotently', async () => {
     expect(await migrationVersions(pool)).toEqual([
       '0000_tracker', '0001_initial', '0002_dispatch_metadata', '0003_consent',
-      '0004_outbox_error_code', '0005_staging_quota', '0006_financial_guard', '0007_financial_runs', '0008_extraction_warnings', '0009_financial_run_ceilings',
+      '0004_outbox_error_code', '0005_staging_quota', '0006_financial_guard', '0007_financial_runs', '0008_extraction_warnings', '0009_financial_run_ceilings', '0010_onboarding_residence', '0011_execution_ownership',
     ]);
     const result = await pool.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM pg_tables

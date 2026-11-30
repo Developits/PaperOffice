@@ -4,11 +4,19 @@
 
 Read [PRD.md](PRD.md) first. V3.0 replaces the V2.0 serverless design with a single managed-by-owner VPS; all business rules in PRD remain unchanged. Operating in Bangladesh: Phase 0 blockers P0.2 and P0.3 were waived by the owner (2026-11-21); `DIRECT_SENSITIVE_MEDIA_ENABLED` defaults to `true` via configuration and GCP/VPS regions are configurable.
 
+## Current onboarding v2 contract (supersedes older journey diagrams)
+
+See [ONBOARDING_RESIDENCE_V2.md](docs/ONBOARDING_RESIDENCE_V2.md) and current PRD. The durable real-handler path is welcome/privacy + sensitive consent → passport extraction/review/confirmation → silent Own/Mukter administrator gate → confirmed current residence → confirmed desired degree → passport Drive/Sheets sync → Italy-only confirmed visa category → confirmed email/mobile/address → confirmed multiple/undecided program/university/city → parents applicability where needed → personalized checklist → existing document collection.
+
+`onboarding_version=2` distinguishes new acknowledged cases from existing persisted v1 applications. Admin approval does not enqueue first sync until route confirmations exist. Owner approval, country and degree are rechecked before provider effects. Four-part case keys resolve Country and Bachelor/Master parents below the configured owner root; legacy three-part keys and stored receipts are not moved. Non-passport extraction/queued release and completion stay blocked until the v2 checklist is READY. Student language still uses confirmed nationality BGD, not residence.
+
+New categories are file-only bachelor syllabus and staff-defined sponsor documents. Exact one-or-many required parts are checked, including single-parent permits; staff-pending sentinel parts can never be fulfilled by an upload. Staff sponsor definitions use the existing protected operational CLI and durable audit records, not AI recommendations. Recovery requests/reviews are allowed only after owner approval; the silent waiting-owner gate is unchanged. No dashboard, deployment or live destination activation is part of this implementation.
+
 ## 1. System boundaries and stack
 
 | Layer | Selected implementation |
 |---|---|
-| Channel | Self-hosted **OpenWA** WhatsApp gateway (`WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`, `X-OpenWA-Signature` HMAC-SHA256; Gupshup and Meta Cloud API remain optional fallbacks) |
+| Channel | Self-hosted **OpenWA** WhatsApp gateway (`WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`, `X-OpenWA-Signature` HMAC-SHA256; Meta Cloud API remains an optional fallback) |
 | Host | OVHcloud VPS-1, Ubuntu 24.04 LTS, 2 vCPU / 4 GB RAM / 40 GB NVMe; approved EU region |
 | API | Node.js supported LTS, TypeScript strict, Hono with Node adapter; behind Caddy HTTPS |
 | State | PostgreSQL 17 (proposed supported major), node-postgres, versioned SQL migrations |
@@ -84,7 +92,6 @@ Use dependency injection and fake providers in local tests. Production secrets n
 
 - `GET /` and `GET /healthz`: non-sensitive service/liveness info; separate protected `/readyz` and `/metrics` admin checks.
 - `GET /webhooks/openwa` & `POST /webhooks/openwa` (primary): validate raw-body HMAC-SHA256 `X-OpenWA-Signature: sha256=<hex>` (fail-closed on empty/`replace_me` `OPENWA_WEBHOOK_SECRET`) and `OPENWA_SESSION_ID`; normalize `message.received` (`text`, `image`, `document`, `button`), `message.ack` (`pending`/`sent`/`delivered`/`read`/`failed`), and `message.failed`; ignore group/channel/status/own-send echoes and lifecycle events; encode `(chatId, messageId)` into opaque `openwa|v1|...` media IDs fetched strictly from the configured OpenWA session media route (`GET /api/sessions/{sessionId}/messages/{chatId}/{messageId}/media`); persist minimal inbox + durable job in one PostgreSQL transaction and ACK 200 immediately after commit.
-- `GET /webhooks/gupshup` & `POST /webhooks/gupshup` (optional fallback): validate shared token (`?token=...` or `x-gupshup-webhook-token`, constant-time) and expected `app` name; accept empty dashboard verification probes; normalize Gupshup v2 `message`, `message-event`, and `user-event` probes; media URLs allowlisted strictly to `GUPSHUP_ALLOWED_MEDIA_HOSTS` (`filemanager.gupshup.io`).
 - `GET /webhooks/whatsapp` & `POST /webhooks/whatsapp` (optional Meta Cloud API fallback): validate verify token / `X-Hub-Signature-256` HMAC-SHA256, WABA/phone ID, normalize and commit atomically.
 - Protected staff endpoints or CLI: list pending issues, inspect minimal necessary evidence, requeue, pause/resume, review strict requirements and applicable parent parts, resolve duplicate/identity, handle deletion. Use authenticated principals (SSH admin CLI / MFA-protected staff access and server-side role verification), with owner-level authorization. No arbitrary file/URL fetch endpoints.
 

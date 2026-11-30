@@ -7,7 +7,7 @@ import type { Locale, RequirementStatus } from '../domain/enums.js';
 import { ownerForCode } from '../domain/owners.js';
 import type { OwnerSheets } from '../runtime/owner-sheets.js';
 import {
-  buildDriveFilename, driveFileUrl, driveFolderUrl,
+  buildDriveFilename, documentLabel, driveFileUrl, driveFolderUrl,
   fieldKeyToSheetHeader, sheetHeaderToFieldKey,
 } from '../domain/sheet-mapping.js';
 import { decryptField, encryptField } from '../security/encryption.js';
@@ -17,7 +17,7 @@ import { reserveSheetRow, enqueueOutboxMessage } from '../repositories/records.j
 import { reconcileRow } from '../conversation/reconcile.js';
 import { buildProgress } from '../conversation/progress.js';
 import { requiredContactFieldsComplete } from '../conversation/contact-fields.js';
-import { askContactFieldMessage, completionMessage } from '../conversation/i18n.js';
+import { askContactFieldMessage, askVisaTypeMessage, completionMessage } from '../conversation/i18n.js';
 
 export interface SyncContext {
   readonly ownerSheets?: OwnerSheets;
@@ -60,6 +60,7 @@ interface SyncRow {
 }
 
 interface Preconditions {
+  onboardingVersion: number;
   studentId: string;
   ownerId: string;
   ownerCode: string;
@@ -103,11 +104,11 @@ async function requirePreconditions(
   if (confirmation?.status !== 'CONFIRMED') return null;
 
   const app = await queryOne<{
-    status: string; student_id: string | null; owner_id: string | null; owner_approved_at: string | null;
+    status: string; onboarding_version: number; student_id: string | null; owner_id: string | null; owner_approved_at: string | null;
     current_country: string | null; degree: string | null; visa_type: string | null; locale: Locale;
   }>(
     client,
-    `SELECT status, student_id, owner_id, owner_approved_at, current_country, degree, visa_type, locale
+    `SELECT status, onboarding_version, student_id, owner_id, owner_approved_at, current_country, degree, visa_type, locale
      FROM applications WHERE id=$1`,
     [input.applicationId],
   );
@@ -116,6 +117,7 @@ async function requirePreconditions(
     return null;
   }
 
+  if (app.onboarding_version === 2 && (!app.current_country || !app.degree)) return null;
   if (input.category !== 'PASSPORT') {
     const passport = await queryOne<{ state: string }>(
       client,
@@ -174,6 +176,7 @@ async function requirePreconditions(
   }
 
   return {
+    onboardingVersion: app.onboarding_version,
     studentId: app.student_id,
     ownerId: app.owner_id,
     ownerCode: owner.code,
@@ -196,7 +199,9 @@ async function resolveStudentFolderHierarchy(
   drive: DrivePort,
   pre: Preconditions,
 ): Promise<{ readonly folderId: string; readonly folderKey: string }> {
-  const studentKey = `${pre.ownerCode}/${pre.country}/${pre.studentId}`;
+  const studentKey = pre.onboardingVersion === 2
+    ? `${pre.ownerCode}/${pre.country}/${pre.degree}/${pre.studentId}`
+    : `${pre.ownerCode}/${pre.country}/${pre.studentId}`;
   const studentFolderId = await drive.resolveFolder(studentKey, pre.ownerDriveRootId, pre.fullName);
   return { folderId: studentFolderId, folderKey: studentKey };
 }
@@ -245,15 +250,19 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
       checkpoint = 'UPLOAD_VERIFIED';
     }
 
-    const existingFolder = await queryOne<{ drive_id: string | null }>(
+    const existingFolder = await queryOne<{ drive_id: string | null; folder_key: string }>(
       ctx.pool,
-      `SELECT drive_id FROM drive_folders WHERE student_id=$1 ORDER BY updated_at DESC LIMIT 1`,
+      `SELECT drive_id,folder_key FROM drive_folders WHERE student_id=$1 ORDER BY updated_at DESC LIMIT 1`,
       [pre.studentId],
     );
     folderId = existingFolder?.drive_id ?? null;
 
     if (checkpoint === 'CONFIRMED' || checkpoint === 'NONE') {
-      const resolved = await resolveStudentFolderHierarchy(ctx.drive, pre);
+      const resolved = existingFolder?.drive_id
+        ? { folderId:existingFolder.drive_id,folderKey:existingFolder.folder_key }
+        : existingFolder
+          ? { folderId:await ctx.drive.resolveFolder(existingFolder.folder_key,pre.ownerDriveRootId,pre.fullName),folderKey:existingFolder.folder_key }
+          : await resolveStudentFolderHierarchy(ctx.drive, pre);
       folderId = resolved.folderId;
       await withTransaction(ctx.pool, async (client) => {
         await client.query(
@@ -271,7 +280,11 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
 
     if (checkpoint === 'FOLDER_READY' && input.documentId !== null && pre.stagingKey !== null) {
       if (folderId === null) {
-        const resolved = await resolveStudentFolderHierarchy(ctx.drive, pre);
+        const resolved = existingFolder?.drive_id
+        ? { folderId:existingFolder.drive_id,folderKey:existingFolder.folder_key }
+        : existingFolder
+          ? { folderId:await ctx.drive.resolveFolder(existingFolder.folder_key,pre.ownerDriveRootId,pre.fullName),folderKey:existingFolder.folder_key }
+          : await resolveStudentFolderHierarchy(ctx.drive, pre);
         folderId = resolved.folderId;
       }
 
@@ -511,7 +524,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
           if (req !== null) {
             const requiredParts = Array.isArray(req.required_parts_json) ? req.required_parts_json : [];
             let nextReqStatus: RequirementStatus = 'SAVED';
-            if (requiredParts.length > 1) {
+            if (requiredParts.length > 0) {
               const savedParts = await client.query<{ part_code: string }>(
                 `SELECT DISTINCT dp.part_code
                  FROM document_parts dp
@@ -520,7 +533,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
                 [input.applicationId, input.category],
               );
               const have = new Set(savedParts.rows.map((p) => p.part_code.toUpperCase()));
-              const allPresent = requiredParts.every((part) => have.has(part.toUpperCase()));
+              const allPresent = requiredParts.every((part) => !part.startsWith('STAFF_') && have.has(part.toUpperCase()));
               nextReqStatus = allPresent ? 'SAVED' : 'PARTIAL';
             }
             await client.query(
@@ -546,6 +559,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
         );
 
         if (input.category === 'PASSPORT' && pre.appStatus === 'PASSPORT_SYNCING') {
+          if (pre.onboardingVersion === 2) await client.query(`UPDATE applications SET onboarding_step=$2,visa_type=CASE WHEN current_country='ITA' THEN visa_type ELSE 'OUTSIDE_ITALY' END WHERE id=$1`, [input.applicationId, pre.country === 'ITA' ? 'VISA_V2' : 'CONTACT_EMAIL']);
           await client.query(
             `UPDATE applications SET status='COLLECTING', revision=revision+1, updated_at=$2
              WHERE id=$1 AND status='PASSPORT_SYNCING'`,
@@ -558,7 +572,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
               contactId: authorizedContact.contact_id,
               applicationId: input.applicationId,
               messageKind: 'CONTACT_QUESTION',
-              payload: askContactFieldMessage(pre.locale, 'mobile_number'),
+              payload: pre.onboardingVersion === 2 ? (pre.country === 'ITA' ? askVisaTypeMessage(true, pre.locale) : askContactFieldMessage(pre.locale, 'email')) : askContactFieldMessage(pre.locale, 'mobile_number'),
               fieldKey: ctx.fieldKey,
               keyVersion: 1,
               now: ctx.now,
@@ -571,7 +585,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
             contactId: authorizedContact.contact_id,
             applicationId: input.applicationId,
             messageKind: 'SYNC_ACK',
-            payload: input.documentId !== null ? `${input.category} saved` : 'Contact details saved',
+            payload: input.documentId !== null ? `${documentLabel(input.category)} saved` : 'Contact details saved',
             fieldKey: ctx.fieldKey,
             keyVersion: 1,
             now: ctx.now,

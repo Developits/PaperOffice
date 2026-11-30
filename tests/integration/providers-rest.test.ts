@@ -9,7 +9,6 @@ afterAll(async () => { await financialPool.end(); });
 import { startFakeServer, type FakeServer } from '../helpers/fake-provider-server.js';
 import { requestJson } from '../../src/adapters/http.js';
 import { MetaWhatsappGateway } from '../../src/adapters/whatsapp-rest.js';
-import { GupshupWhatsappGateway } from '../../src/adapters/gupshup-rest.js';
 import {
   RefreshTokenProvider, ServiceAccountTokenProvider, StaticTokenProvider,
 } from '../../src/adapters/google-auth.js';
@@ -116,83 +115,6 @@ describe('Meta Cloud REST adapter', () => {
   });
 });
 
-describe('Gupshup WhatsApp REST adapter', () => {
-  it('sends text, quick_reply buttons and templates via form-urlencoded API and blocks disallowed media hosts', async () => {
-    const pdfBytes = syntheticPdf(1);
-    const fake = await server((req) => {
-      if (req.url?.includes('/redirect-evil')) {
-        return { status: 302, body: {}, headers: { location: 'https://attacker.example/steal' } };
-      }
-      if (req.url?.includes('/media/doc.pdf')) {
-        return { status: 200, body: pdfBytes.toString('latin1'), headers: { 'content-type': 'application/pdf' } };
-      }
-      if (req.url?.includes('/wa/api/v1/template/msg')) {
-        return { status: 200, body: { status: 'submitted', messageId: 'gs-tpl-1' } };
-      }
-      return { status: 200, body: { status: 'submitted', messageId: 'gs-msg-1' } };
-    });
-
-    const gateway = new GupshupWhatsappGateway({
-      baseUrl: fake.baseUrl,
-      apiKey: 'gs-api-key',
-      appName: 'PaperOffice',
-      sourceNumber: '8801700000000',
-      allowedMediaHosts: ['127.0.0.1'],
-    });
-
-    const sentText = await gateway.send({
-      recipientRole: 'STUDENT',
-      contactId: 'contact:1',
-      toWaAddress: '8801711111111',
-      kind: 'STATUS',
-      text: 'Hello via Gupshup',
-    });
-    expect(sentText).toEqual({ providerMessageId: 'gs-msg-1', state: 'SENT' });
-    expect(fake.requests[0]?.headers['apikey']).toBe('gs-api-key');
-    expect(fake.requests[0]?.url).toBe('/wa/api/v1/msg');
-    const textForm = new URLSearchParams(fake.requests[0]!.body);
-    expect(textForm.get('channel')).toBe('whatsapp');
-    expect(textForm.get('source')).toBe('8801700000000');
-    expect(textForm.get('destination')).toBe('8801711111111');
-    expect(textForm.get('src.name')).toBe('PaperOffice');
-    expect(JSON.parse(textForm.get('message')!)).toEqual({ type: 'text', text: 'Hello via Gupshup' });
-
-    await gateway.send({
-      recipientRole: 'STUDENT',
-      contactId: 'contact:1',
-      toWaAddress: '8801711111111',
-      kind: 'REVIEW_PREVIEW',
-      text: 'Confirm passport?',
-      buttons: [{ id: 'CONFIRM ABCD', title: 'Confirm' }],
-    });
-    const qrForm = new URLSearchParams(fake.requests[1]!.body);
-    expect(JSON.parse(qrForm.get('message')!)).toMatchObject({
-      type: 'quick_reply',
-      options: [{ type: 'text', title: 'Confirm', postbackText: 'CONFIRM ABCD' }],
-    });
-
-    const sentTpl = await gateway.send({
-      recipientRole: 'STUDENT',
-      contactId: 'contact:1',
-      toWaAddress: '8801711111111',
-      kind: 'REMINDER',
-      text: 'ignored',
-      template: { name: 'tpl-uuid-1', languageCode: 'bn', parameters: ['Student'] },
-    });
-    expect(sentTpl).toEqual({ providerMessageId: 'gs-tpl-1', state: 'SENT' });
-    expect(fake.requests[2]?.url).toBe('/wa/api/v1/template/msg');
-
-    const resolved = await gateway.resolve(`${fake.baseUrl}/media/doc.pdf`);
-    const downloaded = await gateway.download(resolved);
-    expect(downloaded.mimeType).toBe('application/pdf');
-    expect(downloaded.bytes.length).toBeGreaterThan(0);
-
-    await expect(gateway.resolve('https://attacker.example/x.pdf')).rejects.toThrow('MEDIA_HOST_NOT_ALLOWED');
-    await expect(gateway.download({ url: `${fake.baseUrl}/redirect-evil`, bearerToken: '' }))
-      .rejects.toThrow('MEDIA_HOST_NOT_ALLOWED');
-  });
-});
-
 describe('Google auth', () => {
   it('fetches and caches short-lived tokens for both RefreshToken and RS256 ServiceAccount JWT', async () => {
     let calls = 0;
@@ -226,6 +148,37 @@ describe('Google auth', () => {
 });
 
 describe('Document AI and Vertex REST adapters', () => {
+  it('fences each OCR HTTP retry after ownership is revoked', async () => {
+    let allowed = true;
+    const fake = await server(() => {
+      allowed = false;
+      return { status: 429, body: {}, headers: { 'retry-after': '0' } };
+    });
+    const provider = new DocumentAiRest({
+      financialGuard: syntheticGuard(financialPool, [`${fake.baseUrl}/v1/projects/p/locations/eu/processors/proc:process`]),
+      preflightScanner: syntheticPreflight,
+      baseUrl: fake.baseUrl, projectId: 'p', location: 'eu', processorId: 'proc', tokens: new StaticTokenProvider('t'),
+    }, { baseDelayMs: 1 });
+    await expect(provider.process(syntheticPdf(1), 'application/pdf', async () => {
+      if (!allowed) throw new Error('EXECUTION_OWNERSHIP_LOST');
+    })).rejects.toThrow('EXECUTION_OWNERSHIP_LOST');
+    expect(fake.requests).toHaveLength(1);
+  });
+  it('fences each AI HTTP retry after ownership is revoked', async () => {
+    let allowed = true;
+    const fake = await server(() => {
+      allowed = false;
+      return { status: 429, body: {}, headers: { 'retry-after': '0' } };
+    });
+    const provider = new VertexAiRest({
+      financialGuard: syntheticGuard(financialPool, [`${fake.baseUrl}/v1/projects/p/locations/eu/publishers/google/models/synthetic:generateContent`]),
+      baseUrl: fake.baseUrl, projectId: 'p', location: 'eu', modelId: 'synthetic', maxOutputTokens: 1024, tokens: new StaticTokenProvider('t'),
+    }, { baseDelayMs: 1 });
+    await expect(provider.extract({ schemaVersion: 'x', processorVersion: 'y', location: 'eu', pages: [], fullText: 'synthetic' }, 'HSC_CERT', async () => {
+      if (!allowed) throw new Error('EXECUTION_OWNERSHIP_LOST');
+    })).rejects.toThrow('EXECUTION_OWNERSHIP_LOST');
+    expect(fake.requests).toHaveLength(1);
+  });
   it('sends bounded base64 and slices real layout.textAnchor.textSegments from document.text', async () => {
     let captured = '';
     const fake = await server((req) => {
@@ -352,6 +305,11 @@ describe('Drive and Sheets REST adapters', () => {
     });
     const folderId = await drive.resolveFolder('Mukter/ITA/s1', 'root', 'Example Student');
     expect(await drive.resolveFolder('Mukter/ITA/s1', 'root', 'Example Student')).toBe(folderId);
+    const degreeFolder = await drive.resolveFolder('Mukter/ITA/MASTER/s2', 'root', 'Second Student');
+    const degreeParent = files.get(degreeFolder)?.parents?.[0];
+    expect(files.get(degreeParent ?? '')?.name).toBe('Master');
+    const countryParent = files.get(degreeParent ?? '')?.parents?.[0];
+    expect(files.get(countryParent ?? '')?.name).toBe('ITA');
     const uploaded = await drive.upload('file-1', 'f.pdf', folderId, 5, Buffer.from('12345'), 'application/pdf');
     expect(uploaded.size).toBe(5);
     expect((await drive.get('file-1'))?.id).toBe('file-1');

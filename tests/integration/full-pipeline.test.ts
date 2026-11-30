@@ -4,6 +4,7 @@ import { FinancialGuard } from '../../src/security/financial-guard.js';
 import { syntheticQuote } from '../helpers/financial.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { decryptField } from '../../src/security/encryption.js';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
@@ -139,17 +140,19 @@ describe('full wired runtime pipeline (webhook -> worker -> admin -> sync -> bat
     const appId = start.applicationId!;
     await handleInboundMessage(pool, ctx, textMsg('m2', studentWa, 'PRIVACY_ACK'));
     await handleInboundMessage(pool, ctx, textMsg('m2-consent', studentWa, 'CONSENT_SENSITIVE'));
-    await handleInboundMessage(pool, ctx, textMsg('m3', studentWa, 'MASTER'));
-    await handleInboundMessage(pool, ctx, textMsg('m4', studentWa, 'YES'));
-    const checklist = await handleInboundMessage(pool, ctx, textMsg('m5', studentWa, 'FAMILY'));
-    expect(checklist.kind).toBe('CHECKLIST_CREATED');
-
-    const reqCount = await pool.query<{ mand: string; opt: string }>(
-      `SELECT count(*) FILTER (WHERE mandatory=1)::text AS mand,
-              count(*) FILTER (WHERE mandatory=0)::text AS opt
-       FROM requirements WHERE application_id=$1 AND active=1`, [appId],
-    );
-    expect(reqCount.rows[0]).toEqual({ mand: '16', opt: '5' });
+    expect((await pool.query('SELECT count(*) FROM requirements WHERE application_id=$1',[appId])).rows[0].count).toBe('0');
+    let journeySequence=0;
+    const answer=async (value:string,command?:string) => {
+      const id=`journey-v2-${++journeySequence}`;
+      await handleInboundMessage(pool,ctx,textMsg(id,studentWa,value));
+      if(command) {
+        const row=(await pool.query('SELECT cipher_minimal_payload FROM outbox WHERE id=$1',[`outbox:${id}`])).rows[0];
+        const prompt=decryptField(row.cipher_minimal_payload,key);
+        const token=new RegExp(`${command} ([A-Za-z0-9_-]+)`).exec(prompt)?.[1];
+        expect(token).toBeDefined();
+        await handleInboundMessage(pool,ctx,textMsg(`${id}-confirm`,studentWa,`${command} ${token}`));
+      }
+    };
 
     // 2. Passport media arrives -> ingest -> extract -> review preview opened
     media.assets.set('media-passport', {
@@ -225,26 +228,33 @@ describe('full wired runtime pipeline (webhook -> worker -> admin -> sync -> bat
     );
     expect(adminDecision.accepted).toBe(true);
     await drainQueuedJobs();
-
+    expect(drive.files.size).toBe(0);
+    await answer('Italy','CONFIRM_RESIDENCE');
+    await answer('MASTER','CONFIRM_DEGREE');
+    await drainQueuedJobs();
+    expect((await pool.query(`SELECT count(*) FROM extractions e JOIN documents d ON d.id=e.document_id WHERE d.application_id=$1 AND d.category='HSC_CERT'`,[appId])).rows[0].count).toBe('0');
     expect((await getApplication(pool, appId))?.status).toBe('COLLECTING');
     expect(drive.files.size).toBe(1);
     expect(sheets.rows.size).toBe(1);
     expect(sheets.rows.get(2)?.get('Full Name')).toBe('Confirmed Student');
-    expect(whatsapp.sent.some((m) => m.kind === 'CONTACT_QUESTION' && m.text.includes('মোবাইল'))).toBe(true);
-
-    // 6. Student submits required contact details -> all update THE SAME ROW 2 (no row leak!)
-    await handleInboundMessage(pool, ctx, textMsg('m12', studentWa, 'MOBILE +8801711000000'));
-    await handleInboundMessage(pool, ctx, textMsg('m13', studentWa, 'EMAIL student@example.invalid'));
-    await handleInboundMessage(pool, ctx, textMsg('m14', studentWa, 'ADDRESS Dhanmondi, Dhaka'));
+    expect(whatsapp.sent.some((m) => m.kind === 'CONTACT_QUESTION' && m.text.includes('STUDENT, FAMILY, WORK'))).toBe(true);
+    await answer('FAMILY','CONFIRM_VISA');
+    await answer('EMAIL student@example.invalid','CONFIRM_DETAILS');
+    await answer('MOBILE +8800000000000','CONFIRM_DETAILS');
+    await answer('ADDRESS Dhanmondi, Dhaka','CONFIRM_DETAILS');
+    await answer('PROGRAM Engineering; Economics','CONFIRM_DETAILS');
+    await answer('UNIVERSITY Not decided','CONFIRM_DETAILS');
+    await answer('CITY Rome; Milan','CONFIRM_DETAILS');
+    await answer('PARENTS BOTH','CONFIRM_DETAILS');
     await drainQueuedJobs();
 
     expect(sheets.rows.size).toBe(1);
-    expect(sheets.rows.get(2)?.get('Mobile Number')).toBe('+8801711000000');
+    expect(sheets.rows.get(2)?.get('Mobile Number')).toBe('+8800000000000');
     expect(sheets.rows.get(2)?.get('Email')).toBe('student@example.invalid');
     expect(sheets.rows.get(2)?.get('Present Address')).toBe('Dhanmondi, Dhaka');
 
     // 7. Early HSC was automatically extracted after passport synced -> confirm it -> SAME ROW 2 + Drive file 2!
-    const hscReview = whatsapp.sent.filter((m) => m.kind === 'REVIEW_PREVIEW' && m.text.includes('HSC_CERT')).at(-1);
+    const hscReview = whatsapp.sent.filter((m) => m.kind === 'REVIEW_PREVIEW' && m.text.includes('12th Grade Certificate')).at(-1);
     expect(hscReview).toBeDefined();
     const hscCode = /CONFIRM (\S+)/.exec(hscReview!.text)![1]!;
     await handleInboundMessage(pool, ctx, textMsg('m15', studentWa, `CONFIRM ${hscCode}`));
@@ -279,6 +289,7 @@ describe('full wired runtime pipeline (webhook -> worker -> admin -> sync -> bat
       [appId],
     );
     expect(savedAfterRev.rows.map((r) => r.category)).toEqual(['HSC_CERT', 'PASSPORT']);
+    expect((await pool.query(`SELECT category FROM requirements WHERE application_id=$1 AND active=1 AND mandatory=1`,[appId])).rows.map(r=>r.category)).not.toContain('APPLICANT_VISA');
   });
 
   it('keeps missing passport review editable after an invalid confirmation, without creating owner or sync records', async () => {

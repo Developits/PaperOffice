@@ -99,7 +99,7 @@ flowchart TD
 
 - **Application:** TypeScript, Node.js 26+, Hono and Zod.
 - **Persistence:** PostgreSQL 17, SQL migrations, pg-boss and an application-owned job ledger.
-- **Messaging:** OpenWA is the primary integration; Gupshup and Meta adapters are also present. OpenWA is unofficial WhatsApp automation and carries platform/account risks; fallback adapters are not a claim of equivalent live acceptance.
+- **Messaging:** OpenWA is the primary integration; the Meta adapter is also present. OpenWA is unofficial WhatsApp automation and carries platform/account risks; fallback adapters are not a claim of equivalent live acceptance.
 - **File validation:** isolated ClamAV, qpdf and Pillow-based image checks, with bounded downloads and staging quotas.
 - **Google services:** Document AI, Vertex AI, Drive API and Sheets API.
 - **Operations:** Docker Compose and Caddy; separate API, worker and scheduler processes.

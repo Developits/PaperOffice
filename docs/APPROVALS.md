@@ -7,15 +7,13 @@
 
 ---
 
-## P0.1 — WhatsApp BSP (Gupshup)
+## P0.1 — Retired transport
 
-- [x] Owner selected **Gupshup WhatsApp Business API** (`WHATSAPP_PROVIDER=gupshup`, `POST /webhooks/gupshup`) as the primary channel (Meta Cloud API remains available as optional fallback).
-- [ ] Pending concrete sandbox/live credentials in local `.env` (never committed): `GUPSHUP_API_KEY`, `GUPSHUP_APP_NAME`, `GUPSHUP_SOURCE_NUMBER`, `GUPSHUP_WEBHOOK_TOKEN`.
-- Approver: owner | Date: 2026-11-22
+Superseded and removed by owner request. No credentials or callback setup required.
 
 ## P0.1b — WhatsApp transport switch to OpenWA (OWNER DECISION)
 
-- [x] Owner selected **OpenWA** (`https://github.com/rmyndharis/OpenWA`, `WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`) as the primary transport on 2026-11-22 after Gupshup sandbox inbound delivery was never observed.
+- [x] Owner selected **OpenWA** (`https://github.com/rmyndharis/OpenWA`, `WHATSAPP_PROVIDER=openwa`, `POST /webhooks/openwa`) as the primary transport on 2026-11-22 after retired transport sandbox inbound delivery was never observed.
 - [x] Owner chose the **existing business WhatsApp number** for the OpenWA session.
 - [x] OpenWA transport implemented and verified with synthetic/fake-server tests: signed webhook, normalization, outbound send, media fetch, delivery acknowledgements, and full PostgreSQL/worker flow.
 - [ ] Pending VPS setup (never committed): `OPENWA_BASE_URL`, `OPENWA_API_KEY`, `OPENWA_SESSION_ID`, `OPENWA_WEBHOOK_SECRET`; link the session and register `https://<domain>/webhooks/openwa`.

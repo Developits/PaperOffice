@@ -1,3 +1,4 @@
+import { executionOwnership, ownershipLost, type ExecutionOwnership } from './execution.js';
 import { randomUUID } from 'node:crypto';
 import type { PgBoss } from 'pg-boss';
 import type { Pool } from 'pg';
@@ -26,6 +27,9 @@ export async function recoverDueJobs(
   boss: PgBoss,
   options: { readonly limit?: number; readonly republishAfterSeconds?: number; readonly maxAttempts?: number } = {},
 ): Promise<number> {
+  await pool.query(`UPDATE jobs SET state='DEAD', last_error_code='PROVIDER_OUTCOME_UNCERTAIN',
+    lease_token=NULL, lease_until=NULL, updated_at=now()
+    WHERE state='RUNNING' AND lease_until<=clock_timestamp() AND provider_pending`);
   const limit = options.limit ?? 50;
   const republishAfterSeconds = options.republishAfterSeconds ?? 30;
   const maxAttempts = options.maxAttempts ?? 5;
@@ -35,8 +39,9 @@ export async function recoverDueJobs(
     `UPDATE jobs SET state='DEAD', lease_token=NULL, lease_until=NULL,
        last_error_code=COALESCE(last_error_code, 'MAX_ATTEMPTS_EXHAUSTED'), updated_at=now()
      WHERE attempt_count >= $1
-       AND ((state='RUNNING' AND lease_until <= now())
-            OR (state='RETRY' AND (next_attempt_at IS NULL OR next_attempt_at <= now())))`,
+       AND NOT provider_pending
+       AND ((state='RUNNING' AND lease_until <= clock_timestamp())
+            OR (state='RETRY' AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())))`,
     [maxAttempts],
   );
 
@@ -46,11 +51,22 @@ export async function recoverDueJobs(
     }>(
       `SELECT id, application_id, document_id, kind FROM jobs
        WHERE attempt_count < $3
+         AND NOT provider_pending
          AND (published_at IS NULL OR published_at < now() - ($2::integer * interval '1 second'))
          AND (
            (state IN ('QUEUED','RETRY')
-             AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
-           OR (state='RUNNING' AND lease_until <= now())
+             AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp()))
+           OR (state='RUNNING' AND lease_until <= clock_timestamp())
+         )
+         AND NOT (
+           kind = 'extract'
+           AND document_id IS NOT NULL
+           AND EXISTS (
+             SELECT 1 FROM jobs other
+             WHERE other.document_id = jobs.document_id
+               AND other.kind = 'extract'
+               AND (other.provider_pending OR (other.id <> jobs.id AND other.state = 'RUNNING' AND other.lease_until > clock_timestamp()))
+           )
          )
        ORDER BY created_at, id
        LIMIT $1
@@ -88,29 +104,48 @@ export type JobProcessor = (job: {
   applicationId: string | null;
   documentId: string | null;
   kind: string;
+  execution?: ExecutionOwnership;
 }) => Promise<void>;
 
 export async function handleDomainJob(
   pool: Pool,
   ref: JobRef,
   processor: JobProcessor,
+  options: { readonly leaseSeconds?: number; readonly heartbeatMs?: number } = {},
 ): Promise<boolean> {
   const leaseToken = randomUUID();
   const claimed = await withTransaction(pool, (client) => claimJob(client, {
     jobId: ref.jobId,
     leaseToken,
-    leaseSeconds: 60,
+    leaseSeconds: options.leaseSeconds ?? 60,
     maxAttempts: 5,
   }));
   if (!claimed) return false;
+  let stopped = false;
+  let lost = false;
+  const execution = executionOwnership(pool, claimed.id, leaseToken, () => lost);
+  let heartbeat: Promise<void> = Promise.resolve();
+  const timer = setInterval(() => {
+    heartbeat = heartbeat.then(async () => {
+      if (stopped) return;
+      const renewed = await pool.query(`UPDATE jobs SET lease_until=clock_timestamp()+($3::integer * interval '1 second'), updated_at=clock_timestamp()
+        WHERE id=$1 AND lease_token=$2 AND state='RUNNING' AND lease_until>clock_timestamp()`,
+      [claimed.id, leaseToken, options.leaseSeconds ?? 60]);
+      if (renewed.rowCount !== 1) { lost = true; stopped = true; }
+    }).catch(() => { lost = true; stopped = true; });
+  }, options.heartbeatMs ?? 10_000);
+  timer.unref();
   try {
     await processor({
       id: claimed.id,
       applicationId: claimed.application_id,
       documentId: claimed.document_id,
       kind: claimed.kind,
+      execution,
     });
-    await withTransaction(pool, (client) => completeJob(client, claimed.id, leaseToken, 'processed'));
+    await execution.assert();
+    const completed = await withTransaction(pool, (client) => completeJob(client, claimed.id, leaseToken, 'processed'));
+    if (!completed) throw ownershipLost();
     return true;
   } catch (error) {
     const retryable = (error as { retryable?: boolean }).retryable !== false;
@@ -119,6 +154,10 @@ export async function handleDomainJob(
       (error as { code?: string }).code ?? 'PROCESSING_ERROR', retryable,
     ));
     return false;
+  } finally {
+    stopped = true;
+    clearInterval(timer);
+    await heartbeat;
   }
 }
 

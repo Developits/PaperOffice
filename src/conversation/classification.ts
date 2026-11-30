@@ -14,11 +14,11 @@ export interface ClassificationResult {
 }
 
 const KEYWORDS: Partial<Record<Category, readonly string[]>> = {
-  PASSPORT: ['passport', 'mrz', 'p<b'],
-  HSC_CERT: ['hsc certificate', 'higher secondary certificate'],
-  HSC_TRANSCRIPT: ['hsc transcript', 'higher secondary transcript'],
-  SSC_CERT: ['ssc certificate', 'secondary school certificate'],
-  SSC_TRANSCRIPT: ['ssc transcript', 'secondary school transcript'],
+  PASSPORT: ['passport', 'mrz', 'p<b', 'passaporto', 'পাসপোর্ট'],
+  HSC_CERT: ['hsc certificate', 'higher secondary certificate', 'উচ্চ মাধ্যমিক সনদ'],
+  HSC_TRANSCRIPT: ['hsc transcript', 'higher secondary transcript', 'উচ্চ মাধ্যমিক নম্বরপত্র'],
+  SSC_CERT: ['ssc certificate', 'secondary school certificate', 'মাধ্যমিক সনদ'],
+  SSC_TRANSCRIPT: ['ssc transcript', 'secondary school transcript', 'মাধ্যমিক নম্বরপত্র'],
   FATHER_NID: ['father nid', 'father’s nid', "father's nid"],
   MOTHER_NID: ['mother nid', 'mother’s nid', "mother's nid"],
   OWN_PICTURE: ['photograph', 'own picture'],
@@ -33,18 +33,32 @@ const KEYWORDS: Partial<Record<Category, readonly string[]>> = {
   BACHELOR_CERT: ['bachelor certificate', 'bachelor’s certificate', "bachelor's certificate"],
   BACHELOR_TRANSCRIPT: ['bachelor transcript'],
   BACHELOR_APOSTILLE: ['bachelor apostille'],
-  APPLICANT_TRC: ['applicant trc', 'residence permit'],
-  APPLICANT_VISA: ['applicant visa', 'visa'],
+  BACHELOR_SYLLABUS: ['bachelor syllabus', 'course syllabus', 'degree syllabus'],
+  APPLICANT_TRC: ['applicant trc', 'residence permit', 'permesso di soggiorno'],
+  APPLICANT_VISA: ['applicant visa', 'visa', 'tipo di visto'],
   PARENTS_TRC: ['parents trc', 'parent trc'],
-  HOUSE_CONTRACT: ['house contract', 'rental contract'],
-  ASYLUM_APPLICATION: ['asylum application', 'asylum proof'],
+  HOUSE_CONTRACT: ['house contract', 'rental contract', 'contratto di affitto', 'contratto di locazione'],
+  ASYLUM_APPLICATION: ['asylum application', 'asylum proof', 'richiesta asilo'],
 };
 
 export function classifyDocument(input: ClassificationInput): ClassificationResult {
   const text = input.ocrText.toLowerCase();
-  const matches = input.activeCategories.filter((category) =>
-    (KEYWORDS[category] ?? []).some((keyword) => text.includes(keyword.toLowerCase())),
-  );
+  const matchedEntries = input.activeCategories
+    .map((category) => ({
+      category,
+      keywords: (KEYWORDS[category] ?? [])
+        .map((k) => k.toLowerCase())
+        .filter((keyword) => text.includes(keyword)),
+    }))
+    .filter((entry) => entry.keywords.length > 0);
+
+  // Drop a category whose matched keywords are all strict substrings of another
+  // matched category's keyword (e.g. Bengali SSC "মাধ্যমিক সনদ" inside HSC "উচ্চ মাধ্যমিক সনদ").
+  const allMatchedKeywords = matchedEntries.flatMap((entry) => entry.keywords);
+  const matches = matchedEntries
+    .filter((entry) => entry.keywords.some((kw) =>
+      !allMatchedKeywords.some((other) => other.length > kw.length && other.includes(kw))))
+    .map((entry) => entry.category);
 
   // A filename alone is never sufficient to classify or count a document.
   if (matches.length !== 1) {

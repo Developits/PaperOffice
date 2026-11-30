@@ -77,11 +77,10 @@ export class DriveRestAdapter implements DrivePort {
   }
 
   async resolveFolder(key: string, parentId: string, displayName?: string): Promise<string> {
-    // For 3-part student keys (owner/country/studentId) with a displayName,
-    // ensure Owner / Country / Confirmed Full Name hierarchy under the owner root.
+    // Existing 3-part receipt keys remain supported without moving folders.
     let targetParentId = parentId;
     const segments = key.split('/');
-    if (displayName !== undefined && segments.length === 3) {
+    if (displayName !== undefined && (segments.length === 3 || segments.length === 4)) {
       const countryKey = `${segments[0]}/${segments[1]}`;
       const existingCountry = await this.findByCaseKey(countryKey, parentId);
       if (existingCountry !== null) {
@@ -91,6 +90,13 @@ export class DriveRestAdapter implements DrivePort {
       }
     }
 
+    if (displayName !== undefined && segments.length === 4) {
+      const degree = segments[2];
+      if (degree !== 'BACHELOR' && degree !== 'MASTER') throw new Error('INVALID_DEGREE_FOLDER');
+      const degreeKey = segments.slice(0,3).join('/');
+      targetParentId = await this.findByCaseKey(degreeKey,targetParentId)
+        ?? await this.createFolderWithReadback(degreeKey,targetParentId,degree === 'MASTER' ? 'Master' : 'Bachelor');
+    }
     const existing = await this.findByCaseKey(key, targetParentId);
     if (existing !== null) return existing;
 

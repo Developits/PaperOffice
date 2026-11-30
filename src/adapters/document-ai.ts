@@ -14,7 +14,7 @@ export interface OcrResult {
 
 export interface OcrProvider {
   readonly schemaVersion: string;
-  process(bytes: Buffer, mimeType: string): Promise<OcrResult>;
+  process(bytes: Buffer, mimeType: string, authorizeAttempt?: () => Promise<void>): Promise<OcrResult>;
 }
 
 export interface OcrLine {

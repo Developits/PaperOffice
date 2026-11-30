@@ -70,7 +70,7 @@ Both actual exits: **0**. Full terminal output:
 
 Known pre-existing stderr in a passing unit fixture remains:
 `tests/unit/live-pilot-allowlist.test.ts` emits `TypeError: pool.query is not a function`
-from its synthetic Gupshup status dependency. This was not introduced or fixed by the guard.
+from its synthetic retired transport status dependency. This was not introduced or fixed by the guard.
 Passing tests are not a warning-free run or live acceptance claim.
 
 ## Coverage and trust boundary

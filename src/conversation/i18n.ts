@@ -1,3 +1,4 @@
+import { documentLabel } from '../domain/sheet-mapping.js';
 import type { Locale } from '../domain/enums.js';
 import type { Progress } from './progress.js';
 
@@ -27,13 +28,13 @@ export function askInsideItalyMessage(): string {
   return 'Are you currently living inside Italy? Reply YES or NO.';
 }
 
-export function askCountryMessage(): string {
-  return 'Which country are you currently living in? (e.g., BGD, DEU, GBR, Bangladesh)';
+export function askCountryMessage(locale: Locale = 'en'): string {
+  return t(locale, 'Which country are you currently living in? (e.g., BGD, DEU, GBR, Bangladesh)', 'আপনি বর্তমানে কোন দেশে বসবাস করছেন? (যেমন BGD, ITA, Bangladesh)');
 }
 
-export function askVisaTypeMessage(insideItaly: boolean): string {
+export function askVisaTypeMessage(insideItaly: boolean, locale: Locale = 'en'): string {
   if (insideItaly) {
-    return 'What is your current residence/visa category in Italy? Reply FAMILY or ASYLUM (or OTHER for staff review).';
+    return t(locale, 'What is your current residence/visa category in Italy? Reply STUDENT, FAMILY, WORK or ASYLUM (or OTHER for staff review).', 'ইতালিতে আপনার বর্তমান ভিসা/বসবাসের ধরন কী? STUDENT, FAMILY, WORK অথবা ASYLUM লিখুন (অন্য ধরন হলে OTHER)।');
   }
   return 'Confirmed outside Italy. Generating your document checklist now.';
 }
@@ -53,6 +54,7 @@ export function formatReviewPreview(
   preview: Readonly<Record<string, unknown>>,
   warnings: readonly string[] = [],
 ): string {
+  documentType = documentLabel(documentType);
   const lines = Object.entries(preview)
     .filter(([, value]) => value !== undefined)
     .map(([key, value]) => `- ${key}: ${value === null || value === '' ? '(missing)' : String(value)}`);
@@ -126,15 +128,15 @@ export function formatProgressSummary(
   if (details.missingMandatory.length > 0) {
     parts.push(t(
       locale,
-      `Missing mandatory: ${details.missingMandatory.join(', ')}`,
-      `বাকি বাধ্যতামূলক নথি: ${details.missingMandatory.join(', ')}`,
+      `Missing mandatory: ${details.missingMandatory.map(documentLabel).join(', ')}`,
+      `বাকি বাধ্যতামূলক নথি: ${details.missingMandatory.map(documentLabel).join(', ')}`,
     ));
   }
   if (details.partialCategories.length > 0) {
     parts.push(t(
       locale,
-      `Partially uploaded (missing parts): ${details.partialCategories.join(', ')}`,
-      `আংশিক জমা (বাকি অংশ প্রয়োজন): ${details.partialCategories.join(', ')}`,
+      `Partially uploaded (missing parts): ${details.partialCategories.map(documentLabel).join(', ')}`,
+      `আংশিক জমা (বাকি অংশ প্রয়োজন): ${details.partialCategories.map(documentLabel).join(', ')}`,
     ));
   }
   if (progress.pending > 0 || details.deferredCount > 0) {
@@ -147,8 +149,8 @@ export function formatProgressSummary(
   if (details.missingOptional.length > 0) {
     parts.push(t(
       locale,
-      `Optional remaining: ${details.missingOptional.join(', ')}`,
-      `ঐচ্ছিক নথি বাকি: ${details.missingOptional.join(', ')}`,
+      `Optional remaining: ${details.missingOptional.map(documentLabel).join(', ')}`,
+      `ঐচ্ছিক নথি বাকি: ${details.missingOptional.map(documentLabel).join(', ')}`,
     ));
   }
   return parts.join('\n');
