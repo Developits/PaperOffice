@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MockSheetsAdapter } from '../../src/adapters/google.mock.js';
+import { SheetsRestAdapter } from '../../src/adapters/sheets-rest.js';
 import { PRODUCTION_2027_HEADERS } from '../../src/domain/workbook-2027.js';
 import { preflightWorkbook2027 } from '../../src/runtime/workbook-2027-preflight.js';
 
@@ -42,5 +43,42 @@ describe('workbook-2027 preflight', () => {
     expect(report.duplicateGroupsCount).toBe(1);
     expect(report.duplicateRowGroups).toEqual([[2, 4]]);
     expect(JSON.stringify(report)).not.toContain('DUP123');
+  });
+
+  it('expands grid columnCount via appendDimension before writing BU1 when sheet has 72 columns', async () => {
+    const calls: Array<{ url: string; method: string; body?: unknown }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      calls.push({ url, method, body });
+      if (url.includes('fields=sheets.properties')) {
+        return new Response(JSON.stringify({
+          sheets: [{ properties: { sheetId: 0, title: 'Information', gridProperties: { columnCount: 72 } } }],
+        }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    };
+
+    const sheets = new SheetsRestAdapter({
+      baseUrl: 'https://sheets.googleapis.com/v4',
+      spreadsheetId: 'sid',
+      tab: 'Information',
+      tokens: { getToken: async () => 'tok' },
+      schema: 'production-2027',
+    }, { fetchImpl, retries: 0 });
+
+    await sheets.writeHeaderCell('BU', 'Missing Documents');
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toMatchObject({
+      url: 'https://sheets.googleapis.com/v4/spreadsheets/sid:batchUpdate',
+      method: 'POST',
+      body: { requests: [{ appendDimension: { sheetId: 0, dimension: 'COLUMNS', length: 1 } }] },
+    });
+    expect(calls[2]).toMatchObject({
+      url: 'https://sheets.googleapis.com/v4/spreadsheets/sid/values:batchUpdate',
+      method: 'POST',
+      body: { valueInputOption: 'RAW', data: [{ range: 'Information!BU1', values: [['Missing Documents']] }] },
+    });
   });
 });

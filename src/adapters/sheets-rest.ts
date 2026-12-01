@@ -58,10 +58,46 @@ export class SheetsRestAdapter implements SheetsPort {
 
   async writeHeaderCell(columnLetter: string, value: string): Promise<void> {
     if (!/^[A-Z]{1,3}$/.test(columnLetter)) throw new Error('INVALID_COLUMN_LETTER');
+    let colIndex = 0;
+    for (const ch of columnLetter) colIndex = colIndex * 26 + (ch.charCodeAt(0) - 64);
+
+    const authHeaders = await this.headersWithAuth();
+    const meta = await requestJson<{
+      sheets?: Array<{
+        properties?: { sheetId?: number; title?: string; gridProperties?: { columnCount?: number } };
+      }>;
+    }>({
+      url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}?fields=sheets.properties(sheetId,title,gridProperties)`,
+      method: 'GET',
+      headers: authHeaders,
+      timeoutMs: this.config.timeoutMs,
+    }, this.options);
+
+    const sheet = meta.body.sheets?.find((s) => s.properties?.title === this.config.tab)?.properties;
+    if (sheet?.sheetId === undefined) throw new Error('SHEET_TAB_NOT_FOUND');
+    const currentCount = sheet.gridProperties?.columnCount ?? 0;
+    if (currentCount < colIndex) {
+      await requestJson<Record<string, unknown>>({
+        url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}:batchUpdate`,
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          requests: [{
+            appendDimension: {
+              sheetId: sheet.sheetId,
+              dimension: 'COLUMNS',
+              length: colIndex - currentCount,
+            },
+          }],
+        }),
+        timeoutMs: this.config.timeoutMs,
+      }, this.options);
+    }
+
     await requestJson<ValuesResponse>({
       url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}/values:batchUpdate`,
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...await this.headersWithAuth() },
+      headers: { 'content-type': 'application/json', ...authHeaders },
       body: JSON.stringify({
         valueInputOption: 'RAW',
         data: [{ range: `${this.tabTitle}!${columnLetter}1`, values: [[value]] }],
