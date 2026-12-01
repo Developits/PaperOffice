@@ -70,6 +70,7 @@ export class MockDriveAdapter implements DrivePort {
   readonly folders = new Map<string, string>();
   readonly files = new Map<string, DriveFile>();
   readonly archived = new Map<string, DriveFile>();
+  readonly trashed = new Set<string>();
   failOn: 'folder' | 'upload' | null = null;
   private nextId = 1;
 
@@ -113,18 +114,65 @@ export class MockDriveAdapter implements DrivePort {
     this.archived.set(id, archived);
     return archived;
   }
+
+  async trash(id: string): Promise<boolean> {
+    const hadFile = this.files.delete(id);
+    let hadFolder = false;
+    for (const [key, folderId] of this.folders.entries()) {
+      if (folderId === id) {
+        this.folders.delete(key);
+        hadFolder = true;
+      }
+    }
+    if (hadFile || hadFolder) {
+      this.trashed.add(id);
+      return true;
+    }
+    return false;
+  }
 }
 
 export class MockSheetsAdapter implements SheetsPort {
   readonly rows = new Map<number, Map<string, string>>();
   readonly schema: WorkbookSchema;
   readonly headers: readonly string[];
+  actualHeaders: string[];
   failWrite = false;
   ambiguousWrite = false;
 
   constructor(options?: { readonly schema?: WorkbookSchema; readonly headers?: readonly string[] }) {
     this.schema = options?.schema ?? 'legacy';
     this.headers = options?.headers ?? (this.schema === 'production-2027' ? PRODUCTION_2027_HEADERS : SHEET_HEADERS);
+    this.actualHeaders = [...this.headers];
+  }
+
+  async readHeaders(): Promise<string[]> {
+    return [...this.actualHeaders];
+  }
+
+  async writeHeaderCell(columnLetter: string, value: string): Promise<void> {
+    if (!/^[A-Z]{1,3}$/.test(columnLetter)) throw new Error('INVALID_COLUMN_LETTER');
+    let index = 0;
+    for (const ch of columnLetter) index = index * 26 + (ch.charCodeAt(0) - 64);
+    const zeroBased = index - 1;
+    while (this.actualHeaders.length <= zeroBased) this.actualHeaders.push('');
+    this.actualHeaders[zeroBased] = value;
+  }
+
+  async clearRow(rowNumber: number): Promise<void> {
+    if (!Number.isSafeInteger(rowNumber) || rowNumber < 2) throw new Error('INVALID_ROW_NUMBER');
+    this.rows.delete(rowNumber);
+  }
+
+  async listPassports(): Promise<Array<{ rowNumber: number; passport: string }>> {
+    const out: Array<{ rowNumber: number; passport: string }> = [];
+    for (const [rowNumber, row] of this.rows.entries()) {
+      const cell = row.get(PRODUCTION_2027_PASSPORT_HEADER) ?? row.get('Student ID (passport number)');
+      if (cell && cell.trim() !== '') {
+        out.push({ rowNumber, passport: normalizePassportNumber(cell) });
+      }
+    }
+    return out.sort((a, b) => a.rowNumber - b.rowNumber);
   }
 
   async readRow(rowNumber: number): Promise<Map<string, string> | null> {

@@ -39,3 +39,30 @@ export function decryptField(envelopeJson: string, key: Buffer): string {
   ]);
   return plaintext.toString('utf8');
 }
+
+export type FieldKeyring = Readonly<Record<number, Buffer>>;
+
+export function decryptFieldWithKeyring(
+  envelopeJson: string,
+  keyring: FieldKeyring,
+): { readonly plaintext: string; readonly keyVersion: number } {
+  const envelope = JSON.parse(envelopeJson) as Partial<FieldEnvelope>;
+  if (typeof envelope.v !== 'number' || !Number.isSafeInteger(envelope.v)) {
+    throw new Error('FIELD_ENVELOPE_INVALID');
+  }
+  const key = keyring[envelope.v];
+  if (!key) throw new Error('FIELD_KEY_VERSION_UNKNOWN');
+  return { plaintext: decryptField(envelopeJson, key), keyVersion: envelope.v };
+}
+
+export function rotateFieldEnvelope(
+  envelopeJson: string,
+  keyring: FieldKeyring,
+  targetVersion: number,
+): { readonly envelope: string; readonly rotated: boolean } {
+  const targetKey = keyring[targetVersion];
+  if (!targetKey) throw new Error('FIELD_KEY_VERSION_UNKNOWN');
+  const { plaintext, keyVersion } = decryptFieldWithKeyring(envelopeJson, keyring);
+  if (keyVersion === targetVersion) return { envelope: envelopeJson, rotated: false };
+  return { envelope: encryptField(plaintext, targetKey, targetVersion), rotated: true };
+}

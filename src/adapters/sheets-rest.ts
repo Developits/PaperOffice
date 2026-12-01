@@ -46,14 +46,64 @@ export class SheetsRestAdapter implements SheetsPort {
       ? this.config.tab : `'${this.config.tab.replace(/'/g, "''")}'`;
   }
 
-  async validateHeaders(): Promise<void> {
+  async readHeaders(): Promise<string[]> {
     const response = await requestJson<ValuesResponse>({
       url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}/values/${this.range('1:1')}`,
       method: 'GET',
       headers: await this.headersWithAuth(),
       timeoutMs: this.config.timeoutMs,
     }, this.options);
-    const actual = response.body.values?.[0] ?? [];
+    return response.body.values?.[0] ?? [];
+  }
+
+  async writeHeaderCell(columnLetter: string, value: string): Promise<void> {
+    if (!/^[A-Z]{1,3}$/.test(columnLetter)) throw new Error('INVALID_COLUMN_LETTER');
+    await requestJson<ValuesResponse>({
+      url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}/values:batchUpdate`,
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...await this.headersWithAuth() },
+      body: JSON.stringify({
+        valueInputOption: 'RAW',
+        data: [{ range: `${this.tabTitle}!${columnLetter}1`, values: [[value]] }],
+      }),
+      timeoutMs: this.config.timeoutMs,
+    }, this.options);
+  }
+
+  async clearRow(rowNumber: number): Promise<void> {
+    if (!Number.isSafeInteger(rowNumber) || rowNumber < 2) throw new Error('INVALID_ROW_NUMBER');
+    await requestJson<Record<string, unknown>>({
+      url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}/values/${this.range(`${rowNumber}:${rowNumber}`)}:clear`,
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...await this.headersWithAuth() },
+      body: '{}',
+      timeoutMs: this.config.timeoutMs,
+    }, this.options);
+  }
+
+  async listPassports(): Promise<Array<{ rowNumber: number; passport: string }>> {
+    const col = headerColumnLetter(PRODUCTION_2027_PASSPORT_HEADER, this.headers)
+      ?? headerColumnLetter('Student ID (passport number)', this.headers);
+    if (col === null) return [];
+    const response = await requestJson<ValuesResponse>({
+      url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}/values/${this.range(`${col}2:${col}`)}`,
+      method: 'GET',
+      headers: await this.headersWithAuth(),
+      timeoutMs: this.config.timeoutMs,
+    }, this.options);
+    const rows = response.body.values ?? [];
+    const out: Array<{ rowNumber: number; passport: string }> = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const cell = rows[i]?.[0];
+      if (cell && cell.trim() !== '') {
+        out.push({ rowNumber: i + 2, passport: normalizePassportNumber(cell) });
+      }
+    }
+    return out;
+  }
+
+  async validateHeaders(): Promise<void> {
+    const actual = await this.readHeaders();
     if (actual.join('\u0000') !== [...this.headers].join('\u0000')) {
       throw new Error('HEADER_CONTRACT_MISMATCH');
     }

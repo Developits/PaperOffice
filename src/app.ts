@@ -9,7 +9,8 @@ import {
 } from './conversation/openwa-webhook.js';
 import { handleInboundMessage } from './conversation/messages.js';
 import { applyProviderStatus } from './jobs/outbox.js';
-import { increment, snapshot } from './security/metrics.js';
+import { detailedSnapshot, increment, observeLatency, snapshot } from './security/metrics.js';
+import { evaluateAlerts } from './runtime/alerts.js';
 import { migrationVersions } from './repositories/migrations.js';
 
 export interface AppDependencies {
@@ -96,6 +97,21 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json(snapshot());
   });
 
+  app.get('/metrics/detailed', (c) => {
+    if (!authorized(c)) return c.text('Forbidden', 403);
+    return c.json(detailedSnapshot());
+  });
+
+  app.get('/alerts', async (c) => {
+    if (!authorized(c)) return c.text('Forbidden', 403);
+    const report = await evaluateAlerts(pool, {
+      stagingRoot: config.TEMP_STORAGE_ROOT,
+      diskHighWatermark: config.DISK_HIGH_WATERMARK,
+      monthlyBudgetCents: config.PAID_MONTHLY_EUR_CENTS,
+    });
+    return c.json(report, report.status === 'CRITICAL' ? 503 : 200);
+  });
+
   function logOpenWa(line: string): void {
     // Strictly non-sensitive metadata only: no text, chat ids, headers, or secrets.
     console.log(`[openwa-webhook] ${new Date().toISOString()} ${line}`);
@@ -118,6 +134,7 @@ export function createApp(deps: AppDependencies): Hono {
       if (raw === null) {
         increment('webhook.openwa.rejected');
         increment('webhook.openwa.rejected.oversize');
+        observeLatency('webhook.openwa.ms', Date.now() - started);
         logOpenWa(`method=POST status=413 reason=BODY_TOO_LARGE ms=${Date.now() - started}`);
         return c.text('Payload too large', 413);
       }

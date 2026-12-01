@@ -70,3 +70,14 @@ Use `npm run admin:cli -- <command>` (requires `ADMIN_OPERATIONS_TOKEN`):
 - `link-contact <contactId> <applicationId>` — authorize shared/new phone number
 - `set-parent-trc <applicationId> <FATHER|MOTHER> [reason]` — document single-parent TRC applicability
 - `delete-student <studentId> <reason>` — audited data removal workflow
+- `resolve-uncertain-job <jobId> <reason>` — clear `provider_pending` after verifying whether a paid provider call occurred
+
+### P6.5 Incident Runbooks
+
+- **Expired WhatsApp / Meta media (`NEEDS_REUPLOAD` / `MEDIA_EXPIRED`)**: Do not retry expired provider URLs indefinitely. Staged files are only deleted after verified Drive + Sheets receipts. Ask the student to re-send the affected document; `STATUS` lists any missing/expired parts.
+- **OpenWA / WhatsApp account restriction**: Stop `paperoffice-openwa-pilot` immediately (`docker stop paperoffice-openwa-pilot`). Keep `api`, `worker`, `scheduler`, and `postgres` running so durable state is preserved and `dispatchOutbox` queues/defers safely. Do not switch to another unofficial number without owner approval. After restriction clears, migrate/verify the UID-20002 profile (`deploy/openwa/migrate-profile-uid.py`) and start the sandboxed overlay.
+- **GCP / Workspace credential revocation (`401` / `AUTH`)**: Refresh or rotate `/etc/paperoffice/google/service-account.json` (`0440`, `root:20001`) or the Workspace refresh token file, then **recreate** `api`, `worker`, and `scheduler` containers (inodes and cached tokens are held in memory). Requeue failed `RETRY`/`DEAD` jobs via `admin:cli retry <jobId>`.
+- **Google Drive / Sheets outage**: `sync_jobs` checkpoints Drive folder/file IDs before Sheets writes. Once Google recovers, `scheduler` retries `sync_jobs` from the last durable checkpoint without duplicate uploads or rows. If `sheet_edit_conflicts` opens, resolve via `admin:cli resolve-conflict`.
+- **Budget cap / `PROVIDER_OUTCOME_UNCERTAIN` quarantine**: When a job is quarantined (`provider_pending=true`, `DEAD`), inspect GCP billing/logs to confirm whether the provider call was billed. Only after verification, run `admin:cli resolve-uncertain-job <jobId> VERIFIED_NO_PROVIDER_CHARGE` (or `VERIFIED_CHARGED_RECONCILED`), then `admin:cli retry <jobId>` if safe.
+- **Monitoring & external alerts (`/alerts`, `/metrics/detailed`)**: Poll `GET /alerts` (requires `x-admin-token`) or run `npm run ops:alerts -- --webhook-url https://...` on a systemd timer. HTTP `503` indicates `CRITICAL` (`dead_jobs`, `provider_uncertain_jobs`, `disk_usage_percent >= DISK_HIGH_WATERMARK`, or `monthly_budget_percent >= 100`). Alert payloads contain zero PII.
+- **Data Subject Request (DSR) deletion & rectification**: Verify identity out-of-band, then run `admin:cli delete-student <studentId> <reason>`. Record that encrypted off-host PostgreSQL backups retain historical snapshots until their configured retention expiry (`BACKUP_RETENTION_DAYS`).

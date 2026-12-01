@@ -3,7 +3,10 @@
 No live stack changes. JSON evidence contains keys/safety assertions, not secrets.
 """
 import argparse, base64, io, json, os, pathlib, shutil, struct, subprocess, tempfile, time, uuid, zlib
-from PIL import Image
+try:
+    from PIL import Image
+except ModuleNotFoundError:
+    Image = None
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 D = ['sudo', '-n', 'docker']
 APP = 'paperoffice-worker-intake:local'
@@ -76,8 +79,27 @@ with tempfile.TemporaryDirectory(prefix=name, dir=os.environ.get('TMPDIR', '/hom
     (fixtures / 'valid.pdf').write_bytes(pdf(1))
     (fixtures / 'pages.pdf').write_bytes(pdf(3))
     (fixtures / 'valid.png').write_bytes(base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY1kAAAAASUVORK5CYII='))
-    for filename, fmt, size in [('valid.png','PNG',(4,3)), ('valid.jpg','JPEG',(4,3)), ('budget.png','PNG',(2100,2100))]:
-        buffer = io.BytesIO(); Image.new('RGB',size,'white').save(buffer,fmt); (fixtures / filename).write_bytes(buffer.getvalue())
+    if Image is not None:
+        for filename, fmt, size in [('valid.png','PNG',(4,3)), ('valid.jpg','JPEG',(4,3)), ('budget.png','PNG',(2100,2100))]:
+            buffer = io.BytesIO(); Image.new('RGB',size,'white').save(buffer,fmt); (fixtures / filename).write_bytes(buffer.getvalue())
+    else:
+        fixtures.chmod(0o777)
+        try:
+            gen_script = (
+                "from PIL import Image; "
+                "Image.new('RGB',(4,3),'white').save('/fixtures/valid.png','PNG'); "
+                "Image.new('RGB',(4,3),'white').save('/fixtures/valid.jpg','JPEG'); "
+                "Image.new('RGB',(2100,2100),'white').save('/fixtures/budget.png','PNG')"
+            )
+            run([
+                'run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
+                '--security-opt', 'no-new-privileges', '--user', '1000:1000',
+                '--memory', '256m', '--cpus', '0.5', '--pids-limit', '32',
+                '--mount', f'type=bind,src={fixtures},dst=/fixtures',
+                '--entrypoint', '/opt/image-python/bin/python3.14', 'paperoffice-image-tools:local', '-c', gen_script,
+            ], stdout=subprocess.DEVNULL)
+        finally:
+            fixtures.chmod(0o755)
     bad = bytearray((fixtures / 'valid.png').read_bytes()); bad[16:24] = struct.pack('>II',100000,100000); bad[29:33] = struct.pack('>I',zlib.crc32(bad[12:29])); (fixtures / 'huge.png').write_bytes(bad)
     (fixtures / 'malformed.png').write_bytes(b'\x89PNG\r\n\x1a\ninvalid')
     shutil.copyfile(fixtures / 'valid.png', fixtures / 'quota.png')

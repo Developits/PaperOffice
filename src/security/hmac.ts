@@ -24,3 +24,12 @@ export function normalizePassportNumber(raw: string): string {
 export function passportLookupHmac(key: Buffer, raw: string): string {
   return hmacHex(key, normalizePassportNumber(raw));
 }
+
+export function passportLookupHmacCandidates(keys: readonly Buffer[], raw: string): string[] {
+  const normalized = normalizePassportNumber(raw);
+  const seen = new Set<string>();
+  for (const key of keys) {
+    seen.add(hmacHex(key, normalized));
+  }
+  return [...seen];
+}

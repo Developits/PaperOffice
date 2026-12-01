@@ -5,7 +5,7 @@ const required = (name) => {
 };
 export default {
   sessionId: required('OPENWA_SESSION_ID'),
-  host: '127.0.0.1', port: 8080,
+  host: process.env.OPENWA_INTERNAL_NETWORK === 'true' ? '0.0.0.0' : '127.0.0.1', port: 8080,
   apiKey: required('OPENWA_API_KEY'), apiLifecycle: 'hybrid',
   executablePath: '/usr/bin/chromium', headless: true,
   // Sandbox is mandatory. Unsupported hosts must fail closed, never fall back.

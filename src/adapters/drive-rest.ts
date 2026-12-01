@@ -249,4 +249,21 @@ export class DriveRestAdapter implements DrivePort {
       parentId: archiveFolderId ?? file.parentId,
     };
   }
+
+  async trash(id: string): Promise<boolean> {
+    try {
+      const response = await requestJson<{ id?: string; trashed?: boolean }>({
+        url: `${this.config.baseUrl}/files/${encodeURIComponent(id)}?supportsAllDrives=true&fields=id,trashed`,
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', ...await this.headers() },
+        body: JSON.stringify({ trashed: true }),
+        timeoutMs: this.config.timeoutMs,
+      }, this.options);
+      if (response.body.trashed !== true) throw new Error('DRIVE_TRASH_VERIFICATION_FAILED');
+      return true;
+    } catch (error) {
+      if (error instanceof ProviderHttpError && error.status === 404) return false;
+      throw error;
+    }
+  }
 }

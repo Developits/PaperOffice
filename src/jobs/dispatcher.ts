@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import { claimJob, completeJob, failJob } from '../repositories/ledger.js';
 import { withTransaction } from '../repositories/db.js';
 import { redactError } from '../security/redaction.js';
+import { observeLatency, recordErrorCode } from '../security/metrics.js';
 import { DOMAIN_QUEUE } from './boss.js';
 
 export { DOMAIN_QUEUE };
@@ -136,6 +137,7 @@ export async function handleDomainJob(
     }).catch(() => { lost = true; stopped = true; });
   }, options.heartbeatMs ?? 10_000);
   timer.unref();
+  const startedAt = Date.now();
   try {
     await processor({
       id: claimed.id,
@@ -147,6 +149,7 @@ export async function handleDomainJob(
     await execution.assert();
     const completed = await withTransaction(pool, (client) => completeJob(client, claimed.id, leaseToken, 'processed'));
     if (!completed) throw ownershipLost();
+    observeLatency(`job.${claimed.kind}.ms`, Date.now() - startedAt);
     return true;
   } catch (error) {
     const errObj = error !== null && typeof error === 'object'
@@ -154,6 +157,8 @@ export async function handleDomainJob(
       : null;
     const retryable = errObj?.retryable !== false;
     const code = typeof errObj?.code === 'string' && errObj.code.length > 0 ? errObj.code : 'PROCESSING_ERROR';
+    observeLatency(`job.${claimed.kind}.ms`, Date.now() - startedAt);
+    recordErrorCode(`job.${claimed.kind}`, code);
     const statusSuffix = typeof errObj?.status === 'number' && Number.isFinite(errObj.status)
       ? ` (status=${errObj.status})`
       : '';
