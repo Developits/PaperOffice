@@ -10,10 +10,22 @@ describe('P5.6 sandbox cleanup', () => {
       drive,
       sheets,
       tabName: 'Information',
+      spreadsheetTitle: 'Production 2027 Database',
       driveIds: ['id-1'],
       sheetRowNumbers: [2],
       dryRun: true,
     })).rejects.toThrow('SANDBOX_TAB_NAME_REQUIRED');
+
+    const byTitle = await runSandboxCleanup({
+      drive,
+      sheets,
+      tabName: 'GENUINE PROVIDER ACCEPTANCE V1',
+      spreadsheetTitle: 'PaperOffice DEMO — synthetic workflow Own',
+      driveIds: [],
+      sheetRowNumbers: [],
+      dryRun: true,
+    });
+    expect(byTitle.mode).toBe('dry-run');
 
     await expect(runSandboxCleanup({
       drive,

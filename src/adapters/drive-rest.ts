@@ -12,7 +12,7 @@ export interface DriveConfig {
 
 interface GenerateIdsResponse { ids?: string[] }
 interface ListResponse { files?: Array<{ id: string; name?: string }> }
-interface CreateResponse { id?: string; name?: string; parents?: string[]; size?: string | number }
+interface CreateResponse { id?: string; name?: string; parents?: string[]; size?: string | number; trashed?: boolean }
 
 function isAmbiguous(error: unknown): boolean {
   return error instanceof ProviderHttpError
@@ -207,12 +207,12 @@ export class DriveRestAdapter implements DrivePort {
   async get(id: string): Promise<DriveFileRef | null> {
     try {
       const response = await requestJson<CreateResponse>({
-        url: `${this.config.baseUrl}/files/${encodeURIComponent(id)}?fields=id,name,parents,size&supportsAllDrives=true`,
+        url: `${this.config.baseUrl}/files/${encodeURIComponent(id)}?fields=id,name,parents,size,trashed&supportsAllDrives=true`,
         method: 'GET',
         headers: await this.headers(),
         timeoutMs: this.config.timeoutMs,
       }, this.options);
-      if (response.body.id === undefined) return null;
+      if (response.body.id === undefined || response.body.trashed === true) return null;
       return {
         id: response.body.id,
         name: response.body.name ?? '',

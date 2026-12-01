@@ -4,6 +4,7 @@ export interface SandboxCleanupInput {
   readonly drive: DrivePort;
   readonly sheets: SheetsPort;
   readonly tabName: string;
+  readonly spreadsheetTitle?: string;
   readonly driveIds: readonly string[];
   readonly sheetRowNumbers: readonly number[];
   readonly dryRun?: boolean;
@@ -19,7 +20,9 @@ export interface SandboxCleanupReport {
 }
 
 export async function runSandboxCleanup(input: SandboxCleanupInput): Promise<SandboxCleanupReport> {
-  if (!/(DEMO|SANDBOX)/i.test(input.tabName)) {
+  const sandboxMarked = /(DEMO|SANDBOX)/i.test(input.tabName)
+    || (input.spreadsheetTitle !== undefined && /(DEMO|SANDBOX)/i.test(input.spreadsheetTitle));
+  if (!sandboxMarked) {
     throw new Error('SANDBOX_TAB_NAME_REQUIRED');
   }
   for (const row of input.sheetRowNumbers) {
