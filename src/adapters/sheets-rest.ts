@@ -3,6 +3,12 @@ import type { TokenProvider } from './google-auth.js';
 import type { SheetsPort } from './google-port.js';
 import { SHEET_HEADERS } from './google.mock.js';
 import { headerColumnLetter } from '../domain/sheet-mapping.js';
+import {
+  PRODUCTION_2027_HEADERS,
+  PRODUCTION_2027_PASSPORT_HEADER,
+  type WorkbookSchema,
+} from '../domain/workbook-2027.js';
+import { normalizePassportNumber } from '../security/hmac.js';
 
 export interface SheetsConfig {
   readonly baseUrl: string;
@@ -10,6 +16,8 @@ export interface SheetsConfig {
   readonly tab: string;
   readonly tokens: TokenProvider;
   readonly timeoutMs?: number;
+  readonly schema?: WorkbookSchema;
+  readonly headers?: readonly string[];
 }
 
 interface ValuesResponse { values?: string[][] }
@@ -17,9 +25,13 @@ interface ValuesResponse { values?: string[][] }
 // Sheets v4 via REST. Validates header contract, writes targeted changed cells via
 // values:batchUpdate with RAW input (never blind append, never clobbering untouched cells).
 export class SheetsRestAdapter implements SheetsPort {
-  readonly headers: readonly string[] = SHEET_HEADERS;
+  readonly schema: WorkbookSchema;
+  readonly headers: readonly string[];
 
-  constructor(private readonly config: SheetsConfig, private readonly options: RetryOptions = {}) {}
+  constructor(private readonly config: SheetsConfig, private readonly options: RetryOptions = {}) {
+    this.schema = config.schema ?? 'legacy';
+    this.headers = config.headers ?? (this.schema === 'production-2027' ? PRODUCTION_2027_HEADERS : SHEET_HEADERS);
+  }
 
   private async headersWithAuth(): Promise<Record<string, string>> {
     return { authorization: `Bearer ${await this.config.tokens.getToken()}` };
@@ -42,7 +54,7 @@ export class SheetsRestAdapter implements SheetsPort {
       timeoutMs: this.config.timeoutMs,
     }, this.options);
     const actual = response.body.values?.[0] ?? [];
-    if (actual.join('\u0000') !== [...SHEET_HEADERS].join('\u0000')) {
+    if (actual.join('\u0000') !== [...this.headers].join('\u0000')) {
       throw new Error('HEADER_CONTRACT_MISMATCH');
     }
   }
@@ -57,7 +69,7 @@ export class SheetsRestAdapter implements SheetsPort {
     const values = response.body.values?.[0];
     if (values === undefined) return null;
     const row = new Map<string, string>();
-    SHEET_HEADERS.forEach((header, index) => {
+    this.headers.forEach((header, index) => {
       const value = values[index];
       if (value !== undefined && value !== '') row.set(header, value);
     });
@@ -70,7 +82,7 @@ export class SheetsRestAdapter implements SheetsPort {
 
     const data: Array<{ range: string; values: string[][] }> = [];
     for (const [header, value] of entries) {
-      const col = headerColumnLetter(header, SHEET_HEADERS);
+      const col = headerColumnLetter(header, this.headers);
       if (col === null) throw new Error('HEADER_CONTRACT_MISMATCH');
       data.push({
         range: `${this.tabTitle}!${col}${rowNumber}`,
@@ -107,5 +119,56 @@ export class SheetsRestAdapter implements SheetsPort {
       if (rows[i]?.[0] === studentUuid) return i + 2;
     }
     return null;
+  }
+
+  async findRowByPassport(normalizedPassport: string): Promise<number | null> {
+    if (!normalizedPassport) return null;
+    const col = headerColumnLetter(PRODUCTION_2027_PASSPORT_HEADER, this.headers)
+      ?? headerColumnLetter('Student ID (passport number)', this.headers);
+    if (col === null) return null;
+    const response = await requestJson<ValuesResponse>({
+      url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}/values/${this.range(`${col}2:${col}`)}`,
+      method: 'GET',
+      headers: await this.headersWithAuth(),
+      timeoutMs: this.config.timeoutMs,
+    }, this.options);
+    const rows = response.body.values ?? [];
+    const matches: number[] = [];
+    for (let i = 0; i < rows.length; i += 1) {
+      const cell = rows[i]?.[0];
+      if (cell && normalizePassportNumber(cell) === normalizedPassport) {
+        matches.push(i + 2);
+      }
+    }
+    if (matches.length > 1) throw new Error('DUPLICATE_PASSPORT_ROW_IN_SHEET');
+    return matches[0] ?? null;
+  }
+
+  async nextAvailableRow(): Promise<number> {
+    const col = headerColumnLetter(PRODUCTION_2027_PASSPORT_HEADER, this.headers)
+      ?? headerColumnLetter('Student ID (passport number)', this.headers);
+    const headers = await this.headersWithAuth();
+    const readCol = async (rangeSpec: string): Promise<string[][]> => {
+      const res = await requestJson<ValuesResponse>({
+        url: `${this.config.baseUrl}/spreadsheets/${encodeURIComponent(this.config.spreadsheetId)}/values/${this.range(rangeSpec)}`,
+        method: 'GET',
+        headers,
+        timeoutMs: this.config.timeoutMs,
+      }, this.options);
+      return res.body.values ?? [];
+    };
+    const [colA, colP] = await Promise.all([
+      readCol('A2:A'),
+      col ? readCol(`${col}2:${col}`) : Promise.resolve([]),
+    ]);
+    let lastRow = 1;
+    for (const rows of [colA, colP]) {
+      for (let i = 0; i < rows.length; i += 1) {
+        if (rows[i]?.[0] !== undefined && rows[i]![0]!.trim() !== '') {
+          lastRow = Math.max(lastRow, i + 2);
+        }
+      }
+    }
+    return Math.max(2, lastRow + 1);
   }
 }

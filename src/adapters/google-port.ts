@@ -21,9 +21,12 @@ export interface DrivePort {
 }
 
 export interface SheetsPort {
+  readonly schema?: 'legacy' | 'production-2027';
   readonly headers: readonly string[];
   readRow(rowNumber: number): Promise<Map<string, string> | null>;
   updateCells(rowNumber: number, values: Readonly<Record<string, string>>): Promise<void>;
   readBack(rowNumber: number, key: string): Promise<string | null>;
   findRowByUuid?(studentUuid: string): Promise<number | null>;
+  findRowByPassport?(normalizedPassport: string): Promise<number | null>;
+  nextAvailableRow?(): Promise<number>;
 }

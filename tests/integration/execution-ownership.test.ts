@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +15,7 @@ import { createDomainJobProcessor } from '../../src/jobs/processor.js';
 import type { Pool } from 'pg';
 import { migratedPool, resetDomainData } from './helpers.js';
 import { handleDomainJob, recoverDueJobs } from '../../src/jobs/dispatcher.js';
+import { ProviderHttpError } from '../../src/adapters/http.js';
 import { claimJob, requeueJob, resolveUncertainProviderJob } from '../../src/repositories/ledger.js';
 import { withTransaction } from '../../src/repositories/db.js';
 import type { PgBoss } from 'pg-boss';
@@ -267,4 +268,55 @@ it('fails closed on blind requeue of provider_pending jobs and requires audited 
   expect(await withTransaction(pool, (client) => requeueJob(client, 'ownership'))).toBe(true);
   expect((await pool.query("SELECT state,provider_pending FROM jobs WHERE id='ownership'")).rows[0])
     .toEqual({ state: 'RETRY', provider_pending: false });
+});
+
+it('logs sanitized error details when quarantining a provider_pending job', async () => {
+  const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const worker = await extractionWorker(async () => {
+      throw new Error('VERTEX_HTTP_400 Bearer ya29.synthetic-secret-token-value id=987654321');
+    });
+    expect(await handleDomainJob(pool, ref, worker.processor)).toBe(false);
+    expect((await pool.query("SELECT state,last_error_code,provider_pending FROM jobs WHERE id='ownership'")).rows[0])
+      .toEqual({ state: 'DEAD', last_error_code: 'PROVIDER_OUTCOME_UNCERTAIN', provider_pending: true });
+    const logged = errSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(logged).toContain('job ownership (extract) failed [PROCESSING_ERROR]');
+    expect(logged).toContain('VERTEX_HTTP_400');
+    expect(logged).not.toContain('ya29.synthetic-secret-token-value');
+    expect(logged).not.toContain('987654321');
+    expect(logged).toContain('[REDACTED]');
+  } finally {
+    errSpy.mockRestore();
+  }
+});
+
+it('logs ProviderHttpError status when quarantining a provider_pending job', async () => {
+  const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const worker = await extractionWorker(async () => {
+      throw new ProviderHttpError('INVALID_INPUT', 'PROVIDER_ERROR', 400, null);
+    });
+    expect(await handleDomainJob(pool, ref, worker.processor)).toBe(false);
+    expect((await pool.query("SELECT state,last_error_code,provider_pending FROM jobs WHERE id='ownership'")).rows[0])
+      .toEqual({ state: 'DEAD', last_error_code: 'PROVIDER_OUTCOME_UNCERTAIN', provider_pending: true });
+    const logged = errSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(logged).toContain('job ownership (extract) failed [INVALID_INPUT] (status=400): PROVIDER_ERROR');
+  } finally {
+    errSpy.mockRestore();
+  }
+});
+
+it('handles non-object thrown values without skipping failJob', async () => {
+  const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    expect(await handleDomainJob(pool, ref, async () => {
+      throw null;
+    })).toBe(false);
+    expect((await pool.query("SELECT state,last_error_code,provider_pending FROM jobs WHERE id='ownership'")).rows[0])
+      .toEqual({ state: 'RETRY', last_error_code: 'PROCESSING_ERROR', provider_pending: false });
+    const logged = errSpy.mock.calls.map((args) => args.join(' ')).join('\n');
+    expect(logged).toContain('job ownership (extract) failed [PROCESSING_ERROR]: null');
+  } finally {
+    errSpy.mockRestore();
+  }
 });

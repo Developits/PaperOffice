@@ -1,6 +1,14 @@
-# OpenWA browser/container isolation — offline evidence (2026-11-27)
+# OpenWA browser/container isolation — offline evidence (2026-11-27; updated 2026-11-30)
 
-## Decision: HOLD, not deployable
+## Update 2026-11-30 — Pillar 1 sandboxed Chromium + unsafe-args removal VERIFIED offline
+
+- **Rebuilt offline image:** `paperoffice-openwa:5.14.1-sandboxed-offline` (`sha256:81dd2793b7b6387dc1020e2d48add85f7989dff2b5cb06907c3a55744dc6c8fc`) via `deploy/openwa/Dockerfile.sandboxed-offline` (and updated `deploy/openwa/Dockerfile`), adding `deploy/openwa/browser-args-patch.mjs` (version/SHA-256-guarded) to strip all 6 unsafe upstream Chromium flags (`--disable-site-isolation-trials`, `--ignore-certificate-errors`, `--ignore-certificate-errors-spki-list`, `--ignore-certifcate-errors`, `--ignore-certifcate-errors-spki-list`, `--disable-features=site-per-process`) from `@open-wa/core` CJS & ESM.
+- **Narrow AppArmor + seccomp profiles:** Installed `deploy/openwa/apparmor-paperoffice-openwa` (`/etc/apparmor.d/paperoffice-openwa`, `apparmor_parser -r -W`) and `deploy/openwa/seccomp-paperoffice-openwa.json` scoped strictly to `paperoffice-openwa`. `kernel.apparmor_restrict_unprivileged_userns` remains `1` on the host. Keeps `UID 20002`, `CapEff=0`, `NoNewPrivs=1`, `read-only` rootfs, `cap-drop ALL`, `network-none`, `deny mount/umount/pivot_root`, and bounded `noexec/nosuid/nodev` tmpfs.
+- **Real sandboxed Chromium proof (`python3 deploy/openwa/verify-isolation.py`):** exit **0**; `isolation-contract.test.mjs` **2/2** pass; containment checks pass; Puppeteer launched `/usr/bin/chromium` **without** `--no-sandbox` and `chrome://sandbox` reported `Layer 1 Sandbox: Namespace`, `PID namespaces: Yes`, `Network namespaces: Yes`, `Seccomp-BPF sandbox: Yes`, `You are adequately sandboxed.`.
+- **Gateway regression matrix:** **10/11** passed on `sha256:81dd2793b7b6387dc1020e2d48add85f7989dff2b5cb06907c3a55744dc6c8fc` (`dependency-contract`, `decrypt-download`, `api-lifetime`, `media-api`, `api-patch-guards`, `api-path-regression`); `tls-download.test.cjs` was not given its separate dual-cert `/tls` fixture. Live pilot containers remained untouched throughout.
+- **Remaining:** operational network/relay migration, persistent UID-20002 profile migration, and Pillar 2 (`P2.6` live developer attachment + ClamAV).
+
+## Decision: HOLD, not deployable (historical 2026-11-27)
 
 Owner selected **harden isolation first; do not deploy**. This supersedes the earlier review's proposed acceptance of root/unsandboxed Chromium. Container controls are implemented and tested; **sandbox-required real Chromium exits 1: `No usable sandbox!`**. No `--no-sandbox` fallback, privileged container, SYS_ADMIN, unconfined seccomp/AppArmor, host sysctl change or live configuration change was used. Successful containment-check exit means the expected fail-closed browser block was verified, **not** successful browser startup or sandbox state acceptance.
 

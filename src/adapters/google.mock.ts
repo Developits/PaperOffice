@@ -1,4 +1,10 @@
 import type { DriveFileRef, DrivePort, SheetsPort } from './google-port.js';
+import {
+  PRODUCTION_2027_HEADERS,
+  PRODUCTION_2027_PASSPORT_HEADER,
+  type WorkbookSchema,
+} from '../domain/workbook-2027.js';
+import { normalizePassportNumber } from '../security/hmac.js';
 
 export interface DriveFile {
   readonly id: string;
@@ -111,9 +117,15 @@ export class MockDriveAdapter implements DrivePort {
 
 export class MockSheetsAdapter implements SheetsPort {
   readonly rows = new Map<number, Map<string, string>>();
-  readonly headers: readonly string[] = SHEET_HEADERS;
+  readonly schema: WorkbookSchema;
+  readonly headers: readonly string[];
   failWrite = false;
   ambiguousWrite = false;
+
+  constructor(options?: { readonly schema?: WorkbookSchema; readonly headers?: readonly string[] }) {
+    this.schema = options?.schema ?? 'legacy';
+    this.headers = options?.headers ?? (this.schema === 'production-2027' ? PRODUCTION_2027_HEADERS : SHEET_HEADERS);
+  }
 
   async readRow(rowNumber: number): Promise<Map<string, string> | null> {
     return this.rows.get(rowNumber) ?? null;
@@ -137,5 +149,26 @@ export class MockSheetsAdapter implements SheetsPort {
       if (row.get('Student UUID') === studentUuid) return rowNumber;
     }
     return null;
+  }
+
+  async findRowByPassport(normalizedPassport: string): Promise<number | null> {
+    if (!normalizedPassport) return null;
+    const matches: number[] = [];
+    for (const [rowNumber, row] of this.rows.entries()) {
+      const cell = row.get(PRODUCTION_2027_PASSPORT_HEADER) ?? row.get('Student ID (passport number)');
+      if (cell && normalizePassportNumber(cell) === normalizedPassport) {
+        matches.push(rowNumber);
+      }
+    }
+    if (matches.length > 1) throw new Error('DUPLICATE_PASSPORT_ROW_IN_SHEET');
+    return matches[0] ?? null;
+  }
+
+  async nextAvailableRow(): Promise<number> {
+    let lastRow = 1;
+    for (const rowNumber of this.rows.keys()) {
+      if (rowNumber > lastRow) lastRow = rowNumber;
+    }
+    return Math.max(2, lastRow + 1);
   }
 }

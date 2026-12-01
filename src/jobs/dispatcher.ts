@@ -4,6 +4,7 @@ import type { PgBoss } from 'pg-boss';
 import type { Pool } from 'pg';
 import { claimJob, completeJob, failJob } from '../repositories/ledger.js';
 import { withTransaction } from '../repositories/db.js';
+import { redactError } from '../security/redaction.js';
 import { DOMAIN_QUEUE } from './boss.js';
 
 export { DOMAIN_QUEUE };
@@ -148,10 +149,18 @@ export async function handleDomainJob(
     if (!completed) throw ownershipLost();
     return true;
   } catch (error) {
-    const retryable = (error as { retryable?: boolean }).retryable !== false;
+    const errObj = error !== null && typeof error === 'object'
+      ? (error as { retryable?: unknown; code?: unknown; status?: unknown })
+      : null;
+    const retryable = errObj?.retryable !== false;
+    const code = typeof errObj?.code === 'string' && errObj.code.length > 0 ? errObj.code : 'PROCESSING_ERROR';
+    const statusSuffix = typeof errObj?.status === 'number' && Number.isFinite(errObj.status)
+      ? ` (status=${errObj.status})`
+      : '';
+    console.error(`job ${claimed.id} (${claimed.kind}) failed [${redactError(code)}]${statusSuffix}: ${redactError(error)}`);
     await withTransaction(pool, (client) => failJob(
       client, claimed.id, leaseToken,
-      (error as { code?: string }).code ?? 'PROCESSING_ERROR', retryable,
+      code, retryable,
     ));
     return false;
   } finally {

@@ -1,0 +1,6 @@
+FROM sha256:c893f306aca81a28e12a69eeff2ea88f1eba0e16d047decf455baf353d9908a3
+USER root
+COPY browser-args-patch.mjs /opt/openwa/browser-args-patch.mjs
+RUN node /opt/openwa/browser-args-patch.mjs /opt/openwa/node_modules/@open-wa/core
+COPY wa.config.mjs /opt/openwa/wa.config.mjs
+USER 20002:20002

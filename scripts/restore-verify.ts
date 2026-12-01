@@ -1,32 +1,29 @@
-import { createDecipheriv } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/repositories/db.js';
 import { loadKeyFile } from '../src/security/keys.js';
+import { buildRuntimeProviders } from '../src/runtime/providers.js';
+import {
+  reconcileRestoredCheckpoint,
+  verifyEncryptedBackupBuffer,
+} from '../src/runtime/restore-reconcile.js';
 
 try { process.loadEnvFile('.env'); } catch { /* environment supplied externally */ }
 
 const config = loadConfig();
-const [backupPath] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const backupPath = args.find((a) => !a.startsWith('--'));
+const reconcile = args.includes('--reconcile');
+const resumeIfClean = args.includes('--resume-if-clean');
+
 if (!backupPath) {
-  console.error('usage: restore-verify <encrypted-backup-path>');
+  console.error('usage: restore-verify <encrypted-backup-path> [--reconcile] [--resume-if-clean]');
   process.exit(1);
 }
 
 const key = await loadKeyFile(config.FIELD_ENCRYPTION_KEY_FILE, config.ENVIRONMENT);
 const raw = await readFile(backupPath);
-if (raw.subarray(0, 5).toString('ascii') !== 'POBK1') {
-  throw new Error('INVALID_BACKUP_HEADER');
-}
-const iv = raw.subarray(5, 17);
-const tag = raw.subarray(17, 33);
-const ciphertext = raw.subarray(33);
-const decipher = createDecipheriv('aes-256-gcm', key, iv);
-decipher.setAuthTag(tag);
-const sql = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
-if (!sql.includes('CREATE TABLE') && !sql.includes('PostgreSQL database dump')) {
-  throw new Error('BACKUP_SQL_VERIFICATION_FAILED');
-}
+const verified = verifyEncryptedBackupBuffer(raw, key);
 
 // Verify current database permanent-receipt consistency before resuming outbound dispatch.
 const pool = createPool(config.DATABASE_URL, 2);
@@ -40,10 +37,27 @@ try {
        (SELECT count(*)::text FROM sheet_rows) AS sheet_rows,
        (SELECT count(*)::text FROM sync_jobs WHERE state IN ('QUEUED','RUNNING','RETRY','REVIEW')) AS unresolved_sync`,
   );
+  let reconcileReport = undefined;
+  if (reconcile) {
+    const providers = await buildRuntimeProviders(config, pool);
+    reconcileReport = await reconcileRestoredCheckpoint({
+      pool,
+      storage: providers.storage,
+      drive: providers.drive,
+      sheets: providers.sheets,
+      ...(providers.ownerSheets ? { ownerSheets: providers.ownerSheets } : {}),
+      fieldKey: key,
+      spreadsheetId: config.SHEETS_ID,
+      sheetTabId: config.SHEETS_TAB,
+      now: new Date().toISOString(),
+      resumeIfClean,
+    });
+  }
   console.log(JSON.stringify({
     backupVerified: true,
-    sqlBytes: sql.length,
+    sqlBytes: verified.sqlBytes,
     dbSummary: counts.rows[0],
+    ...(reconcileReport ? { reconcileReport } : {}),
   }, null, 2));
 } finally {
   await pool.end();

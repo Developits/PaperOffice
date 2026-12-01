@@ -363,7 +363,15 @@ export async function progressFor(pool: Pool | PoolClient, applicationId: string
 
 export async function reserveSheetRow(
   client: PoolClient,
-  input: { readonly studentId: string; readonly spreadsheetId: string; readonly tabId: string; readonly revision: number; readonly now: string },
+  input: {
+    readonly studentId: string;
+    readonly spreadsheetId: string;
+    readonly tabId: string;
+    readonly revision: number;
+    readonly now: string;
+    readonly adoptedRowNumber?: number;
+    readonly minNextRow?: number;
+  },
 ): Promise<number> {
   const existing = await queryOne<{ row_number: number }>(
     client,
@@ -372,10 +380,30 @@ export async function reserveSheetRow(
   );
   if (existing !== null) return existing.row_number;
 
+  if (input.adoptedRowNumber !== undefined && input.adoptedRowNumber >= 2) {
+    await client.query(
+      `INSERT INTO sheet_counters (spreadsheet_id, sheet_tab_id, next_row)
+       VALUES ($1,$2,$3)
+       ON CONFLICT (spreadsheet_id, sheet_tab_id) DO UPDATE
+         SET next_row = GREATEST(sheet_counters.next_row, EXCLUDED.next_row)`,
+      [input.spreadsheetId, input.tabId, input.adoptedRowNumber + 1],
+    );
+    await client.query(
+      `INSERT INTO sheet_rows
+         (student_id, spreadsheet_id, sheet_tab_id, row_number, last_verified_revision, state, updated_at)
+       VALUES ($1,$2,$3,$4,$5,'RESERVED',$6)`,
+      [input.studentId, input.spreadsheetId, input.tabId, input.adoptedRowNumber, input.revision, input.now],
+    );
+    return input.adoptedRowNumber;
+  }
+
+  const initialNextRow = Math.max(2, input.minNextRow ?? 2);
   await client.query(
     `INSERT INTO sheet_counters (spreadsheet_id, sheet_tab_id, next_row)
-     VALUES ($1,$2,2) ON CONFLICT (spreadsheet_id, sheet_tab_id) DO NOTHING`,
-    [input.spreadsheetId, input.tabId],
+     VALUES ($1,$2,$3)
+     ON CONFLICT (spreadsheet_id, sheet_tab_id) DO UPDATE
+       SET next_row = GREATEST(sheet_counters.next_row, EXCLUDED.next_row)`,
+    [input.spreadsheetId, input.tabId, initialNextRow],
   );
   const allocated = await queryOne<{ row_number: number }>(
     client,

@@ -6,6 +6,8 @@ RUN npm init -y && npm pkg set 'overrides.image-size=2.0.3' && npm install --omi
 RUN npm audit --omit=dev --json > /opt/openwa/npm-audit.json
 COPY persistent-profile-patch.mjs ./
 RUN node persistent-profile-patch.mjs /opt/openwa/node_modules/@open-wa/core/dist/index.cjs && node persistent-profile-patch.mjs /opt/openwa/node_modules/@open-wa/core/dist/index.mjs
+COPY browser-args-patch.mjs ./
+RUN node browser-args-patch.mjs /opt/openwa/node_modules/@open-wa/core
 COPY state-bridge-patch.mjs ./
 RUN node state-bridge-patch.mjs /opt/openwa/node_modules/@open-wa/core/dist/transport/assets/wapi.js
 COPY decrypt-download-patch.mjs decrypt-download.cjs ./

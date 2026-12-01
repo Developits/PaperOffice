@@ -3,17 +3,20 @@
 services:
   openwa-isolation-check:
     profiles: [offline-check]
-    image: sha256:c893f306aca81a28e12a69eeff2ea88f1eba0e16d047decf455baf353d9908a3
+    image: sha256:81dd2793b7b6387dc1020e2d48add85f7989dff2b5cb06907c3a55744dc6c8fc
     user: '20002:20002'
     read_only: true
     network_mode: none
     cap_drop: [ALL]
-    security_opt: ['no-new-privileges:true']
+    security_opt:
+      - 'no-new-privileges:true'
+      - 'apparmor=paperoffice-openwa'
+      - 'seccomp=./seccomp-paperoffice-openwa.json'
     init: true
     restart: 'no'
-    mem_limit: 512m
+    mem_limit: 768m
     cpus: 1
-    pids_limit: 64
+    pids_limit: 256
     shm_size: 64m
     ulimits:
       fsize: {soft: 134217728, hard: 134217728}

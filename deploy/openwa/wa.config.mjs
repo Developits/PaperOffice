@@ -12,7 +12,9 @@ export default {
   chromiumArgs: [],
   sessionDataPath: '/data', userDataDir: '/data/browser',
   qrTimeout: 0, qrLogSkip: true, ezqr: true, popup: false, dashboard: false,
-  plugins: ['@open-wa/integration-webhook'],
+  // Use an absolute path so OpenWA skips runtime projectResolver writes under --read-only
+  // and never falls back to runtime npm installs.
+  plugins: ['/opt/openwa/node_modules/@open-wa/integration-webhook/dist/index.mjs'],
   pluginConfig: {
     webhook: {
       url: 'http://127.0.0.1:8091/events', events: ['message.received'],

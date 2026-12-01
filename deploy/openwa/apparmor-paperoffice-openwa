@@ -1,0 +1,36 @@
+# Narrow AppArmor profile scoped strictly to the PaperOffice OpenWA container.
+# Keeps container containment (no mount/umount/pivot_root, no cross-peer ptrace,
+# restricted /proc and /sys writes) while permitting userns for Chromium's
+# non-root renderer sandbox without relaxing kernel.apparmor_restrict_unprivileged_userns.
+
+abi <abi/5.0>,
+include <tunables/global>
+
+profile paperoffice-openwa flags=(attach_disconnected,mediate_deleted) {
+  network,
+  file,
+
+  userns,
+  capability sys_admin,
+  capability sys_chroot,
+  capability setuid,
+  capability setgid,
+
+  deny mount,
+  deny umount,
+  deny pivot_root,
+
+  signal (receive) peer=unconfined,
+  signal (send,receive) peer=paperoffice-openwa,
+
+  ptrace (readby,tracedby) peer=paperoffice-openwa,
+
+  @{PROC}/@{pid}/{oom_score_adj,uid_map,gid_map,setgroups,attr/{apparmor/,}*} w,
+  deny @{PROC}/kcore r,
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/acpi/** rwklx,
+
+  deny /sys/firmware/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+  deny /sys/fs/cgroup/** w,
+}

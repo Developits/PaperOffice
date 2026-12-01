@@ -10,7 +10,17 @@ import {
   buildDriveFilename, documentLabel, driveFileUrl, driveFolderUrl,
   fieldKeyToSheetHeader, sheetHeaderToFieldKey,
 } from '../domain/sheet-mapping.js';
+import {
+  PRODUCTION_2027_MISSING_DOCS_HEADER,
+  PRODUCTION_2027_PASSPORT_HEADER,
+  PRODUCTION_2027_PRESENT_DOCS_HEADER,
+  isProduction2027ProtectedHeader,
+  isProduction2027StaffOwned,
+  production2027HeaderToFieldKey,
+  projectProduction2027Row,
+} from '../domain/workbook-2027.js';
 import { decryptField, encryptField } from '../security/encryption.js';
+import { normalizePassportNumber } from '../security/hmac.js';
 import { redactError } from '../security/redaction.js';
 import { withTransaction, queryOne } from '../repositories/db.js';
 import { reserveSheetRow, enqueueOutboxMessage } from '../repositories/records.js';
@@ -337,14 +347,67 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
     }
 
     if (checkpoint === 'UPLOAD_VERIFIED') {
+      const isProd2027 = ctx.sheets.schema === 'production-2027';
+      const fieldRows = await ctx.pool.query<{ field_key: string; cipher_confirmed_value: string }>(
+        `SELECT field_key, cipher_confirmed_value FROM student_fields
+         WHERE application_id=$1 AND state IN ('CONFIRMED','SYNC_PENDING','SYNCED')
+           AND cipher_confirmed_value IS NOT NULL`,
+        [input.applicationId],
+      );
+      const fieldMap: Record<string, string> = {};
+      for (const field of fieldRows.rows) {
+        fieldMap[field.field_key] = decryptField(field.cipher_confirmed_value, ctx.fieldKey);
+      }
+
+      let adoptedRowNumber: number | undefined;
+      let minNextRow: number | undefined;
+      const normalizedPassport = normalizePassportNumber(fieldMap['passport_number'] ?? '');
+      if (isProd2027) {
+        const existingSheetRow = await queryOne<{ row_number: number }>(
+          ctx.pool,
+          `SELECT row_number FROM sheet_rows WHERE student_id=$1`,
+          [pre.studentId],
+        );
+        if (existingSheetRow === null) {
+          if (normalizedPassport && ctx.sheets.findRowByPassport) {
+            adoptedRowNumber = (await ctx.sheets.findRowByPassport(normalizedPassport)) ?? undefined;
+          }
+          if (adoptedRowNumber === undefined && ctx.sheets.nextAvailableRow) {
+            minNextRow = await ctx.sheets.nextAvailableRow();
+          }
+        }
+      }
+
       let rowNumber = await withTransaction(ctx.pool, (client) => reserveSheetRow(client, {
         studentId: pre.studentId, spreadsheetId: ctx.spreadsheetId, tabId: ctx.sheetTabId,
         revision: input.revision, now: ctx.now,
+        ...(adoptedRowNumber !== undefined ? { adoptedRowNumber } : {}),
+        ...(minNextRow !== undefined ? { minNextRow } : {}),
       }));
       let existing = await ctx.sheets.readRow(rowNumber);
 
-      // Detect wrong UUID or moved row; attempt UUID lookup before rejecting.
-      if (existing && existing.get('Student UUID') && existing.get('Student UUID') !== pre.studentId) {
+      if (isProd2027) {
+        const sheetPassport = existing?.get(PRODUCTION_2027_PASSPORT_HEADER);
+        if (sheetPassport && normalizedPassport && normalizePassportNumber(sheetPassport) !== normalizedPassport) {
+          const movedRow = ctx.sheets.findRowByPassport
+            ? await ctx.sheets.findRowByPassport(normalizedPassport)
+            : null;
+          if (movedRow !== null && movedRow !== rowNumber) {
+            rowNumber = movedRow;
+            existing = await ctx.sheets.readRow(rowNumber);
+            await ctx.pool.query(
+              `UPDATE sheet_rows SET row_number=$2, updated_at=$3 WHERE student_id=$1`,
+              [pre.studentId, rowNumber, ctx.now],
+            );
+          } else {
+            await ctx.pool.query(
+              `UPDATE sync_jobs SET state='REVIEW', checkpoint='WRONG_ROW_PASSPORT', updated_at=now() WHERE id=$1`,
+              [input.syncJobId],
+            );
+            return { ok: false, reason: 'WRONG_ROW_PASSPORT', checkpoint, rowNumber };
+          }
+        }
+      } else if (existing && existing.get('Student UUID') && existing.get('Student UUID') !== pre.studentId) {
         const movedRow = ctx.sheets.findRowByUuid
           ? await ctx.sheets.findRowByUuid(pre.studentId)
           : null;
@@ -372,30 +435,6 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
         : {};
       const sheetValues = existing ? Object.fromEntries(existing.entries()) : {};
 
-      const fieldRows = await ctx.pool.query<{ field_key: string; cipher_confirmed_value: string }>(
-        `SELECT field_key, cipher_confirmed_value FROM student_fields
-         WHERE application_id=$1 AND state IN ('CONFIRMED','SYNC_PENDING','SYNCED')
-           AND cipher_confirmed_value IS NOT NULL`,
-        [input.applicationId],
-      );
-      const database: Record<string, string> = {
-        'Student UUID': pre.studentId,
-        'Profile Revision': String(input.revision),
-        Owner: pre.ownerCode,
-        'Current Country': pre.country,
-        ...(pre.degree ? { 'Degree Type': pre.degree } : {}),
-        ...(pre.visaType ? { 'Visa Type': pre.visaType } : {}),
-        'Full Name': pre.fullName,
-        ...(folderId !== null ? { 'Drive Folder URL': driveFolderUrl(folderId) } : {}),
-        'Last Sync UTC': ctx.now,
-      };
-      for (const field of fieldRows.rows) {
-        const header = fieldKeyToSheetHeader(field.field_key);
-        if (header !== null && (ctx.sheets.headers as readonly string[]).includes(header)) {
-          database[header] = decryptField(field.cipher_confirmed_value, ctx.fieldKey);
-        }
-      }
-
       // Project ALL active saved document URLs for this application plus the current confirmed document.
       const savedDocs = await ctx.pool.query<{ category: string; drive_file_id: string }>(
         `SELECT d.category, dp.drive_file_id
@@ -420,14 +459,77 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
         list.push(driveFileUrl(fileId));
         urlsByCategory.set(input.category, list);
       }
-      for (const [cat, urls] of urlsByCategory.entries()) {
-        const urlHeader = documentUrlHeader(cat);
-        if ((ctx.sheets.headers as readonly string[]).includes(urlHeader)) {
-          database[urlHeader] = [...new Set(urls)].join('\n');
+
+      let database: Record<string, string>;
+      if (isProd2027) {
+        const reqRows = await ctx.pool.query<{ category: string; mandatory: number; status: string }>(
+          `SELECT category, mandatory, status FROM requirements WHERE application_id=$1 AND active=1`,
+          [input.applicationId],
+        );
+        const savedCats = new Set(urlsByCategory.keys());
+        const missingMandatoryCategories = reqRows.rows
+          .filter((r) => r.mandatory === 1 && !['SAVED', 'EXEMPT'].includes(r.status) && !savedCats.has(r.category))
+          .map((r) => r.category);
+
+        const existingPresent = existing?.get(PRODUCTION_2027_PRESENT_DOCS_HEADER);
+        database = projectProduction2027Row({
+          fullName: pre.fullName,
+          degree: pre.degree,
+          folderUrl: folderId !== null ? driveFolderUrl(folderId) : null,
+          fields: fieldMap,
+          savedCategories: [...savedCats],
+          missingMandatoryCategories,
+          ...(existingPresent !== undefined ? { existingPresentDocuments: existingPresent } : {}),
+        });
+
+        for (const h of Object.keys(sheetValues)) {
+          if (isProduction2027StaffOwned(h)) delete sheetValues[h];
+        }
+        // Legacy adoption non-clobber guard: preserve existing non-empty legacy cells on first sync.
+        if (Object.keys(base).length === 0 && existing !== null) {
+          for (const [h, val] of Object.entries(sheetValues)) {
+            if (h !== PRODUCTION_2027_PRESENT_DOCS_HEADER && h !== PRODUCTION_2027_MISSING_DOCS_HEADER) {
+              base[h] = val;
+              if (h !== PRODUCTION_2027_PASSPORT_HEADER) {
+                database[h] = val;
+              }
+            } else {
+              base[h] = val;
+            }
+          }
+        }
+      } else {
+        database = {
+          'Student UUID': pre.studentId,
+          'Profile Revision': String(input.revision),
+          Owner: pre.ownerCode,
+          'Current Country': pre.country,
+          ...(pre.degree ? { 'Degree Type': pre.degree } : {}),
+          ...(pre.visaType ? { 'Visa Type': pre.visaType } : {}),
+          'Full Name': pre.fullName,
+          ...(folderId !== null ? { 'Drive Folder URL': driveFolderUrl(folderId) } : {}),
+          'Last Sync UTC': ctx.now,
+        };
+        for (const [key, value] of Object.entries(fieldMap)) {
+          const header = fieldKeyToSheetHeader(key);
+          if (header !== null && (ctx.sheets.headers as readonly string[]).includes(header)) {
+            database[header] = value;
+          }
+        }
+        for (const [cat, urls] of urlsByCategory.entries()) {
+          const urlHeader = documentUrlHeader(cat);
+          if ((ctx.sheets.headers as readonly string[]).includes(urlHeader)) {
+            database[urlHeader] = [...new Set(urls)].join('\n');
+          }
         }
       }
 
-      const result = reconcileRow(base, sheetValues, database, isProtectedHeader);
+      const result = reconcileRow(
+        base,
+        sheetValues,
+        database,
+        isProd2027 ? isProduction2027ProtectedHeader : isProtectedHeader,
+      );
       if (result.conflicts.length > 0) {
         await withTransaction(ctx.pool, async (client) => {
           for (const header of result.conflicts) {
@@ -470,7 +572,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
 
       await withTransaction(ctx.pool, async (client) => {
         for (const [header, value] of Object.entries(result.imports)) {
-          const canonicalKey = sheetHeaderToFieldKey(header);
+          const canonicalKey = isProd2027 ? production2027HeaderToFieldKey(header) : sheetHeaderToFieldKey(header);
           await client.query(
             `INSERT INTO student_fields
                (application_id, field_key, cipher_confirmed_value, state, source_kind, revision, updated_at)
