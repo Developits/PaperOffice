@@ -35,23 +35,6 @@ function makeMetaApp(overrides: Record<string, string> = {}) {
   });
 }
 
-function makeOpenWaApp() {
-  const config = loadConfig({
-    DATABASE_URL: 'postgresql://u:p@127.0.0.1:5432/db',
-    WHATSAPP_PROVIDER: 'openwa',
-    OPENWA_WEBHOOK_SECRET: 'openwa-webhook-secret-xyz',
-    OPENWA_SESSION_ID: 'session-synthetic-1',
-    ADMIN_OPERATIONS_TOKEN: 'admin-ops-secret-xyz',
-  });
-  const pool = { query: async () => ({ rows: [] }) } as unknown as Pool;
-  return createApp({
-    config,
-    pool,
-    waHmacKey: Buffer.alloc(32, 1),
-    fieldKey: Buffer.alloc(32, 2),
-    adminAllowlist: [],
-  });
-}
 
 describe('P6.4 security negative tests — redaction and leaked callback/auth tokens', () => {
   it('scrubs Bearer tokens, query auth/callback tokens, secret headers and PEM keys from error messages', () => {

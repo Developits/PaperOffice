@@ -151,15 +151,15 @@ describe('v4.0 portal streaming upload, incremental Drive/Sheets sync & consolid
         },
       });
 
-      await processor({ jobId: 'j1', applicationId: appId, documentId, operation: 'ingest', kind: 'ingest' });
-      await processor({ jobId: 'j2', applicationId: appId, documentId, operation: 'extract', kind: 'extract' });
+      await processor({ id: 'j1', applicationId: appId, documentId, kind: 'ingest' });
+      await processor({ id: 'j2', applicationId: appId, documentId, kind: 'extract' });
       expect(ocrCalls).toBe(0); // file-only skipped OCR
 
       const syncJob = (await pool.query<{ id: string }>(
         `SELECT id FROM sync_jobs WHERE application_id=$1 AND document_id=$2`,
         [appId, documentId],
       )).rows[0]!;
-      await processor({ jobId: `job:${syncJob.id}`, applicationId: appId, documentId, operation: 'sync', kind: 'sync' });
+      await processor({ id: `job:${syncJob.id}`, applicationId: appId, documentId, kind: 'sync' });
 
       const state2 = await (await webApp.request(`/api/portal/${rawToken}/state`)).json() as {
         application: { status: string };
