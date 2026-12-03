@@ -2,6 +2,7 @@ import { decryptField } from '../../src/security/encryption.js';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { vi } from 'vitest';
 import { createDomainJobProcessor } from '../../src/jobs/processor.js';
 import { EncryptedFilesystemStorage } from '../../src/adapters/storage.encrypted.js';
@@ -13,7 +14,7 @@ import { MockDriveAdapter, MockSheetsAdapter } from '../../src/adapters/google.m
 import { MockScanner } from '../../src/security/scanner.mock.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Pool } from 'pg';
-import { migratedPool, resetDomainData } from './helpers.js';
+import { migratedPool, resetDomainData, seedStagedDocument } from './helpers.js';
 import { handleInboundMessage } from '../../src/conversation/messages.js';
 import type { NormalizedMessage } from '../../src/conversation/webhook.js';
 import {
@@ -49,9 +50,9 @@ describe('sensitive media admission', () => {
     await handleInboundMessage(pool, ctx, message('early-consent', 'CONSENT_SENSITIVE'));
     const row = (await pool.query<{ cipher_minimal_payload: string }>(
       'SELECT cipher_minimal_payload FROM outbox WHERE id=$1', ['outbox:early-consent'])).rows[0]!;
-    expect(decryptField(row.cipher_minimal_payload, key)).toContain('Please send your PASSPORT');
+    expect(decryptField(row.cipher_minimal_payload, key)).toContain('Passport Number');
   });
-  it('teaches explicit consent before requesting passport without preliminary filters', async () => {
+  it('teaches explicit consent before asking the passport number and never accepts WhatsApp files', async () => {
     const reply = async (id: string) => {
       const result = await pool.query<{ cipher_minimal_payload: string }>('SELECT cipher_minimal_payload FROM outbox WHERE id=$1', [`outbox:${id}`]);
       return decryptField(result.rows[0]!.cipher_minimal_payload, key);
@@ -66,13 +67,14 @@ describe('sensitive media admission', () => {
     expect(prompt).not.toContain('Please send your PASSPORT');
     expect(await hasValidSensitiveMediaConsent(pool, { applicationId: first.applicationId!, contactId: first.contactId })).toBe(false);
     expect((await handleInboundMessage(pool, ctx, mediaMessage('journey-denied'))).kind).toBe('POLICY_BLOCKED');
-    expect(await reply('journey-denied')).toContain('CONSENT_SENSITIVE');
+    expect(await reply('journey-denied')).toContain('do not send files in WhatsApp');
     expect((await pool.query('SELECT id FROM documents')).rowCount).toBe(0);
     await handleInboundMessage(pool, ctx, message('journey-grant', 'CONSENT_SENSITIVE'));
-    expect(await reply('journey-grant')).toContain('Please send your PASSPORT');
-    expect((await handleInboundMessage(pool, ctx, mediaMessage('journey-upload'))).kind).toBe('MEDIA_STAGED');
+    expect(await reply('journey-grant')).toContain('Passport Number');
+    expect((await handleInboundMessage(pool, ctx, mediaMessage('journey-upload'))).kind).toBe('POLICY_BLOCKED');
+    expect((await pool.query('SELECT id FROM documents')).rowCount).toBe(0);
   });
-  it('requires privacy acknowledgement and explicit consent before recording media work', async () => {
+  it('never records WhatsApp media work, before or after consent, and stays silent while gated', async () => {
     const first = await handleInboundMessage(pool, ctx, message('admit-start', 'START'));
     const enabled = { ...ctx, sensitiveMediaEnabled: true };
     const beforePrivacy = await handleInboundMessage(pool, enabled, mediaMessage('before-privacy'));
@@ -82,12 +84,13 @@ describe('sensitive media admission', () => {
     expect((await pool.query('SELECT id FROM documents')).rowCount).toBe(0);
     expect((await pool.query("SELECT id FROM jobs WHERE kind IN ('ingest','extract')")).rowCount).toBe(0);
     await handleInboundMessage(pool, ctx, message('admit-grant', 'CONSENT_SENSITIVE'));
-    expect((await handleInboundMessage(pool, enabled, mediaMessage('after-consent'))).kind).toBe('MEDIA_STAGED');
+    expect((await handleInboundMessage(pool, enabled, mediaMessage('after-consent'))).kind).toBe('POLICY_BLOCKED');
     await handleInboundMessage(pool, ctx, message('admit-stop', 'STOP'));
     const replies = (await pool.query('SELECT id FROM outbox')).rowCount;
     await pool.query("UPDATE applications SET status='AWAITING_OWNER_APPROVAL' WHERE id=$1", [first.applicationId]);
     expect((await handleInboundMessage(pool, enabled, mediaMessage('after-stop'))).kind).toBe('POLICY_BLOCKED');
-    expect((await pool.query('SELECT id FROM documents')).rowCount).toBe(1);
+    expect((await pool.query('SELECT id FROM documents')).rowCount).toBe(0);
+    expect((await pool.query("SELECT id FROM jobs WHERE kind IN ('ingest','extract')")).rowCount).toBe(0);
     expect((await pool.query('SELECT id FROM outbox')).rowCount).toBe(replies);
   });
 });
@@ -100,9 +103,8 @@ describe('queued media consent enforcement', () => {
     const first = await handleInboundMessage(pool, ctx, message('queue-start', 'START'));
     await handleInboundMessage(pool, ctx, message('queue-ack', 'PRIVACY_ACK'));
     await handleInboundMessage(pool, ctx, message('queue-grant', 'CONSENT_SENSITIVE'));
-    await handleInboundMessage(pool, { ...ctx, sensitiveMediaEnabled: true }, mediaMessage('queued-media'));
-    const doc = (await pool.query<{ id: string }>('SELECT id FROM documents')).rows[0]!;
-    const root = await mkdtemp(join(process.env['TMPDIR'] ?? '/home/ubuntu/.hermes/cache/scratch', 'consent-'));
+    const doc = { id: await seedStagedDocument(pool, { applicationId: first.applicationId!, stagingKey: 'synthetic.pdf', now }) };
+    const root = await mkdtemp(join(tmpdir(), 'consent-'));
     try {
       const storage = new EncryptedFilesystemStorage(root);
       const bytes = syntheticOcrPdf([{ page: 1, text: 'Nationality: BGD' }]);

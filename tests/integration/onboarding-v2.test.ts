@@ -27,6 +27,9 @@ const confirm = async (command: string) => {
 };
 beforeAll(async () => { pool = await migratedPool(); });
 afterAll(async () => { await pool.end(); });
+// New contacts now start onboarding v3 (Q&A + portal). These tests cover cases that
+// were already on v2 before the switch, so they pin the application back to v2.
+const pinV2 = (id: string) => pool.query(`UPDATE applications SET status='AWAITING_PASSPORT', onboarding_version=2, onboarding_step='PASSPORT_FIRST' WHERE id=$1`, [id]);
 beforeEach(async () => { await resetDomainData(pool); await pool.query(`INSERT INTO owners(id,code,display_name,drive_root_id) VALUES('owner:own','Own','Own','synthetic-root')`); });
 it.each(['FATHER','NEITHER','WORK'] as const)('captures %s applicability and routes staff-defined gaps without completion',async scenario=> {
   const first=await send('START'); const id=first.applicationId!;
@@ -44,7 +47,7 @@ it.each(['FATHER','NEITHER','WORK'] as const)('captures %s applicability and rou
 
 it.each(['before-approval','during-routing'])('recovers a passport expired %s without bypassing route confirmations', async timing=> {
   const first=await send('START'); const id=first.applicationId!;
-  await send('PRIVACY_ACK'); await send('CONSENT_SENSITIVE');
+  await send('PRIVACY_ACK'); await send('CONSENT_SENSITIVE'); await pinV2(id);
   const open=async (suffix:string) => {
     await pool.query(`INSERT INTO documents(id,application_id,category,state,created_at,updated_at) VALUES($1,$2,'PASSPORT','AWAITING_CONFIRMATION',$3,$3)`,[`passport-${suffix}`,id,now]);
     await pool.query(`INSERT INTO extractions(id,document_id,revision,schema_version,status,created_at) VALUES($1,$2,1,'extract:v1','VALIDATED',$3)`,[`extract-${suffix}`,`passport-${suffix}`,now]);
@@ -75,7 +78,7 @@ it.each(['before-approval','during-routing'])('recovers a passport expired %s wi
 it('keeps passport approval silent then confirms residence and degree before queuing sync', async () => {
   const first = await send('START');
   const id = first.applicationId!;
-  await send('PRIVACY_ACK'); await send('CONSENT_SENSITIVE');
+  await send('PRIVACY_ACK'); await send('CONSENT_SENSITIVE'); await pinV2(id);
   await pool.query(`INSERT INTO documents(id,application_id,category,state,created_at,updated_at) VALUES('passport-v2',$1,'PASSPORT','AWAITING_CONFIRMATION',$2,$2)`, [id, now]);
   await pool.query(`INSERT INTO extractions(id,document_id,revision,schema_version,status,created_at) VALUES('extract-v2','passport-v2',1,'extract:v1','VALIDATED',$1)`, [now]);
   const review = await openReviewConfirmation(pool, { applicationId: id, documentId: 'passport-v2', extractionId: 'extract-v2', contactId: first.contactId, revision: 1, snapshot: { full_name: 'Synthetic Student', passport_number: 'V2000001', nationality: 'BGD', issuing_country: 'BGD' }, tokenKey: key, fieldKey: key, now, ttlSeconds: 600 });

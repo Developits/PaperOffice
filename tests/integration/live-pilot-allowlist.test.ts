@@ -1,9 +1,10 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { migratedPool, resetDomainData } from './helpers.js';
+import { migratedPool, resetDomainData, seedStagedDocument } from './helpers.js';
 import { handleInboundMessage } from '../../src/conversation/messages.js';
 import { createDomainJobProcessor } from '../../src/jobs/processor.js';
 import { EncryptedFilesystemStorage } from '../../src/adapters/storage.encrypted.js';
@@ -30,7 +31,8 @@ const message = (id: string, text: string, from = '15550000001') => ({
 });
 
 describe('controlled pilot durable boundaries', () => {
-  it.each(['meta', 'openwa'] as const)('reconciles %s callbacks only for stored allowed recipients without callback recipient PII', async (provider) => {
+  it('reconciles meta callbacks only for stored allowed recipients without callback recipient PII', async () => {
+    const provider = 'meta' as const;
     await handleInboundMessage(pool, { ...ctx, livePilotWaAllowlist: '' }, message('allowed', 'START'));
     await handleInboundMessage(pool, { ...ctx, livePilotWaAllowlist: '' }, message('denied', 'START', '15550000002'));
     const contacts = (await pool.query<{ id: string }>('SELECT id FROM contacts ORDER BY created_at')).rows;
@@ -38,21 +40,17 @@ describe('controlled pilot durable boundaries', () => {
     const denied = contacts[1]!.id;
     const app = createApp({ config: loadConfig({ DATABASE_URL: 'postgresql://synthetic/test', WHATSAPP_PROVIDER: provider,
       LIVE_PILOT_WA_ALLOWLIST: ctx.livePilotWaAllowlist, META_WABA_ID: 'waba', META_PHONE_NUMBER_ID: 'phone',
-      META_APP_SECRET: 'synthetic', OPENWA_WEBHOOK_SECRET: 'synthetic', OPENWA_SESSION_ID: 's' }),
+      META_APP_SECRET: 'synthetic' }),
       pool, fieldKey: key, waHmacKey: key, adminAllowlist: [] });
-    for (const status of ['sent', 'delivered', 'read', ...(provider === 'openwa' ? ['pending'] : ['pending', 'enqueued']), 'failed']) {
+    for (const status of ['sent', 'delivered', 'read', 'pending', 'enqueued', 'failed']) {
       for (const contactId of [allowed, denied]) {
         await pool.query("UPDATE outbox SET state='UNKNOWN', provider_message_id=$2, next_attempt_at=NULL, updated_at='2020-01-01' WHERE contact_id=$1", [contactId, 'outgoing']);
         const before = (await pool.query('SELECT * FROM outbox WHERE contact_id=$1', [contactId])).rows;
-        const body = JSON.stringify(provider === 'openwa'
-          ? { event: 'message.ack', sessionId: 's', data: { messageId: 'outgoing', status } }
-          : { object: 'whatsapp_business_account', entry: [{ id: 'waba', changes: [{ field: 'messages', value: {
+        const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: 'waba', changes: [{ field: 'messages', value: {
             metadata: { phone_number_id: 'phone' }, statuses: [{ id: 'outgoing', recipient_id: '15550000001', status, timestamp: '1' }],
           } }] }] });
         const digest = `sha256=${createHmac('sha256', 'synthetic').update(body).digest('hex')}`;
-        const path = { meta: '/webhooks/whatsapp', openwa: '/webhooks/openwa' }[provider];
-        expect((await app.request(path, { method: 'POST', body, headers: { 'x-hub-signature-256': digest,
-          'x-openwa-signature': digest } })).status).toBe(200);
+        expect((await app.request('/webhooks/whatsapp', { method: 'POST', body, headers: { 'x-hub-signature-256': digest } })).status).toBe(200);
         const after = (await pool.query('SELECT * FROM outbox WHERE contact_id=$1', [contactId])).rows;
         if (contactId === denied) expect(after).toEqual(before);
         else if (['sent', 'delivered', 'read'].includes(status)) expect(after[0].state).toBe('SENT');
@@ -86,10 +84,8 @@ describe('controlled pilot durable boundaries', () => {
     const first = await handleInboundMessage(pool, ctx, message('start', 'START'));
     await handleInboundMessage(pool, ctx, message('ack', 'PRIVACY_ACK'));
     await handleInboundMessage(pool, ctx, message('consent', 'CONSENT_SENSITIVE'));
-    await handleInboundMessage(pool, ctx, { kind: 'message', messageId: 'media', from: '15550000001', timestamp: now,
-      type: 'document', mediaId: 'synthetic-media', mimeType: 'application/pdf' });
-    const doc = (await pool.query<{ id: string }>('SELECT id FROM documents')).rows[0]!;
-    const root = await mkdtemp(join(process.env['TMPDIR']!, 'pilot-'));
+    const doc = { id: await seedStagedDocument(pool, { applicationId: first.applicationId!, stagingKey: 'synthetic.pdf', now }) };
+    const root = await mkdtemp(join(tmpdir(), 'pilot-'));
     try {
       const storage = new EncryptedFilesystemStorage(root);
       const bytes = syntheticOcrPdf([{ page: 1, text: 'Nationality: BGD' }]);
