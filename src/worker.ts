@@ -19,12 +19,11 @@ await ensureDefaultOwners(pool, {
   own: config.DRIVE_ROOT_OWN,
 });
 
-const providers = await buildRuntimeProviders(config, pool);
+const providers = await buildRuntimeProviders(config, pool, storageKey);
 const boss = await startBoss(config);
 
 const processor = createDomainJobProcessor({
   liveMessagingOnly: config.LIVE_MESSAGING_ONLY,
-  developerMediaOnly: config.OPENWA_MEDIA_MODE === 'developer-staging',
   scanConcurrency: config.SCAN_CONCURRENCY,
   ocrConcurrency: config.OCR_GLOBAL_CONCURRENCY,
   pool,
@@ -47,6 +46,8 @@ const processor = createDomainJobProcessor({
   approvedTemplates: parseCsv(config.APPROVED_TEMPLATES),
   spreadsheetId: config.SHEETS_ID,
   sheetTabId: config.SHEETS_TAB,
+  portalBaseUrl: config.PORTAL_BASE_URL,
+  uploadTokenTtlDays: config.UPLOAD_TOKEN_TTL_DAYS,
 });
 
 await registerDomainWorker(boss, pool, processor, {

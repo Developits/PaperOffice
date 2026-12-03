@@ -18,12 +18,15 @@ import { runSyncJob } from './sync.js';
 import { dispatchOutbox } from './outbox.js';
 import { runBatchAndDeferralSweep } from './batch.js';
 import { t } from '../conversation/i18n.js';
+import { maybeTriggerFinalConfirmation } from '../conversation/final-confirmation.js';
+import { mergeConfirmedFields } from '../conversation/fields.js';
+import { notifyPortalUpdate } from '../runtime/portal-events.js';
+import { hmacToken } from '../security/hmac.js';
 import { hasValidSensitiveMediaConsent, privacyAcknowledged, sensitiveIntakeAllowed } from '../conversation/consent.js';
 
 export interface ProcessorDeps {
   readonly stagingQuotas?: StagingQuotaLimits;
   readonly liveMessagingOnly?: boolean;
-  readonly developerMediaOnly?: boolean;
   readonly livePilotWaAllowlist?: string;
   readonly scanConcurrency?: number;
   readonly ocrConcurrency?: number;
@@ -44,6 +47,8 @@ export interface ProcessorDeps {
   readonly approvedTemplates: readonly string[];
   readonly spreadsheetId: string;
   readonly sheetTabId: string;
+  readonly portalBaseUrl?: string;
+  readonly uploadTokenTtlDays?: number;
   readonly now?: () => Date;
 }
 
@@ -84,11 +89,6 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
     // Allow only messaging; applies to recovered/prequeued and unknown future jobs.
     // Nonretryable failure keeps the ledger honest instead of reporting fake success.
     if (deps.liveMessagingOnly && job.kind !== 'dispatch') throw messagingOnlyDisabled();
-    if (deps.developerMediaOnly && !['ingest', 'dispatch'].includes(job.kind)) {
-      throw Object.assign(new Error('OPENWA_DEVELOPER_STAGING_ONLY'), {
-        code: 'OPENWA_DEVELOPER_STAGING_ONLY', retryable: false,
-      });
-    }
     const nowDate = clock();
     const nowIso = nowDate.toISOString();
 
@@ -207,7 +207,7 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
         || app.status === 'COMPLETE'
         || ((app.status === 'AWAITING_PASSPORT' || app.status === 'PASSPORT_RECOVERY') && doc?.category === 'PASSPORT')
       );
-      if (canExtractNow && !deps.developerMediaOnly) {
+      if (canExtractNow) {
         await withTransaction(deps.pool, (client) => enqueueJob(client, {
           id: `job:extract:${job.documentId}`,
           idempotencyKey: `extract:${job.documentId}:v1`,
@@ -248,7 +248,7 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
              AND purpose='SENSITIVE_MEDIA'${client ? ' FOR SHARE' : ''}`, [job.applicationId, row.contact_id]) : null;
           if (!row || !row.privacy_ack_at || !consent?.rows.some((r) => r.state === 'GRANTED')
               || row.revision !== doc.revision || !['STAGED','VALIDATED','RETRYABLE_ERROR','NEEDS_CLASSIFICATION'].includes(row.state)
-              || !['COLLECTING','COMPLETE','AWAITING_PASSPORT','PASSPORT_RECOVERY'].includes(row.status)
+              || !['COLLECTING','AWAITING_FINAL_CONFIRMATION','COMPLETE','AWAITING_PASSPORT','PASSPORT_RECOVERY'].includes(row.status)
               || (['AWAITING_PASSPORT','PASSPORT_RECOVERY'].includes(row.status) && doc.category !== 'PASSPORT')
               || (row.onboarding_version === 2 && row.onboarding_step !== 'READY' && doc.category !== 'PASSPORT')) {
             throw Object.assign(new Error('EXTRACTION_AUTHORIZATION_REVOKED'), { code: 'EXTRACTION_AUTHORIZATION_REVOKED', retryable: false });
@@ -304,13 +304,72 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
           }));
         }
       } else {
-        await runBatchAndDeferralSweep(deps.pool, {
-          fieldKey: deps.fieldKey,
-          tokenKey: deps.tokenKey,
-          now: nowDate,
-          batchQuietSeconds: deps.batchQuietSeconds,
-          reviewDeferSeconds: deps.reviewDeferSeconds,
-        });
+        const appRow = await queryOne<{ onboarding_version: number }>(
+          deps.pool, 'SELECT onboarding_version FROM applications WHERE id=$1', [job.applicationId],
+        );
+        if (appRow?.onboarding_version === 3 && job.applicationId && job.documentId) {
+          const contact = await queryOne<{ contact_id: string }>(
+            deps.pool,
+            `SELECT contact_id FROM contact_applications
+             WHERE application_id=$1 AND authorization_state='AUTHORIZED' LIMIT 1`,
+            [job.applicationId],
+          );
+          if (contact) {
+            const flatFields: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(extracted.fields ?? {})) {
+              if (v && v.value !== null && v.value !== undefined) flatFields[k] = v.value;
+            }
+            const confId = `autosync:${job.documentId}:${doc.revision}`;
+            await withTransaction(deps.pool, async (client) => {
+              await client.query(
+                `INSERT INTO confirmations
+                   (id, application_id, document_id, extraction_id, document_revision, contact_id,
+                    token_hmac, status, expires_at, created_at, resolved_at)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,'CONFIRMED',$8,$8,$8)
+                 ON CONFLICT (id) DO NOTHING`,
+                [confId, job.applicationId, job.documentId, extracted.extractionId ?? null, doc.revision,
+                  contact.contact_id, hmacToken(deps.tokenKey, confId), nowIso],
+              );
+              await mergeConfirmedFields(client, {
+                applicationId: job.applicationId!,
+                documentId: job.documentId!,
+                confirmationId: confId,
+                values: flatFields,
+                fieldKey: deps.fieldKey,
+                keyVersion: 1,
+                now: nowIso,
+              });
+              await client.query(
+                `UPDATE documents SET state='CONFIRMED', confirmed_at=$2, updated_at=$2 WHERE id=$1`,
+                [job.documentId, nowIso],
+              );
+              const syncId = `sync:${confId}`;
+              await client.query(
+                `INSERT INTO sync_jobs
+                   (id, application_id, document_id, confirmation_id, target_revision, state, checkpoint, created_at, updated_at)
+                 VALUES ($1,$2,$3,$4,$5,'QUEUED','CONFIRMED',$6,$6)
+                 ON CONFLICT (confirmation_id) DO NOTHING`,
+                [syncId, job.applicationId, job.documentId, confId, doc.revision, nowIso],
+              );
+              await enqueueJob(client, {
+                id: `job:${syncId}`,
+                idempotencyKey: `sync:${syncId}`,
+                applicationId: job.applicationId!,
+                documentId: job.documentId!,
+                kind: 'sync',
+              });
+            });
+            await notifyPortalUpdate(deps.pool, job.applicationId);
+          }
+        } else {
+          await runBatchAndDeferralSweep(deps.pool, {
+            fieldKey: deps.fieldKey,
+            tokenKey: deps.tokenKey,
+            now: nowDate,
+            batchQuietSeconds: deps.batchQuietSeconds,
+            reviewDeferSeconds: deps.reviewDeferSeconds,
+          });
+        }
       }
       await runDispatch();
       increment('jobs.extract.ok');
@@ -386,6 +445,19 @@ export function createDomainJobProcessor(deps: ProcessorDeps): JobProcessor {
         }
       }
 
+      if (job.applicationId !== null) {
+        await notifyPortalUpdate(deps.pool, job.applicationId);
+        if (job.documentId !== null) {
+          await maybeTriggerFinalConfirmation(deps.pool, {
+            fieldKey: deps.fieldKey,
+            keyVersion: 1,
+            tokenKey: deps.tokenKey,
+            portalBaseUrl: deps.portalBaseUrl ?? 'http://localhost:5173',
+            ...(deps.uploadTokenTtlDays !== undefined ? { uploadTokenTtlDays: deps.uploadTokenTtlDays } : {}),
+            now: nowIso,
+          }, job.applicationId);
+        }
+      }
       await runDispatch();
       increment('jobs.sync.ok');
       return;

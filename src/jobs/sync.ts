@@ -123,12 +123,12 @@ async function requirePreconditions(
     [input.applicationId],
   );
   if (!app || app.student_id === null || app.owner_id === null || app.owner_approved_at === null
-      || !['PASSPORT_SYNCING', 'COLLECTING', 'COMPLETE'].includes(app.status)) {
+      || !['PASSPORT_SYNCING', 'COLLECTING', 'AWAITING_FINAL_CONFIRMATION', 'COMPLETE'].includes(app.status)) {
     return null;
   }
 
-  if (app.onboarding_version === 2 && (!app.current_country || !app.degree)) return null;
-  if (input.category !== 'PASSPORT') {
+  if ((app.onboarding_version === 2 || app.onboarding_version === 3) && (!app.current_country || !app.degree)) return null;
+  if (app.onboarding_version !== 3 && input.category !== 'PASSPORT') {
     const passport = await queryOne<{ state: string }>(
       client,
       `SELECT state FROM documents WHERE application_id=$1 AND category='PASSPORT'
@@ -209,7 +209,7 @@ async function resolveStudentFolderHierarchy(
   drive: DrivePort,
   pre: Preconditions,
 ): Promise<{ readonly folderId: string; readonly folderKey: string }> {
-  const studentKey = pre.onboardingVersion === 2
+  const studentKey = pre.onboardingVersion === 2 || pre.onboardingVersion === 3
     ? `${pre.ownerCode}/${pre.country}/${pre.degree}/${pre.studentId}`
     : `${pre.ownerCode}/${pre.country}/${pre.studentId}`;
   const studentFolderId = await drive.resolveFolder(studentKey, pre.ownerDriveRootId, pre.fullName);
@@ -347,6 +347,22 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
     }
 
     if (checkpoint === 'UPLOAD_VERIFIED') {
+      if (folderId === null) {
+        const resolved = existingFolder?.drive_id
+          ? { folderId: existingFolder.drive_id, folderKey: existingFolder.folder_key }
+          : existingFolder
+            ? { folderId: await ctx.drive.resolveFolder(existingFolder.folder_key, pre.ownerDriveRootId, pre.fullName), folderKey: existingFolder.folder_key }
+            : await resolveStudentFolderHierarchy(ctx.drive, pre);
+        folderId = resolved.folderId;
+        await ctx.pool.query(
+          `INSERT INTO drive_folders
+             (id, folder_key, owner_id, country_code, student_id, parent_drive_id, drive_id, state, updated_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,'CREATED',$8)
+           ON CONFLICT (folder_key) DO UPDATE SET drive_id=EXCLUDED.drive_id, state='CREATED', updated_at=EXCLUDED.updated_at`,
+          [`folder:${pre.studentId}`, resolved.folderKey, pre.ownerId, pre.country, pre.studentId,
+            pre.ownerDriveRootId, resolved.folderId, ctx.now],
+        );
+      }
       const isProd2027 = ctx.sheets.schema === 'production-2027';
       const fieldRows = await ctx.pool.query<{ field_key: string; cipher_confirmed_value: string }>(
         `SELECT field_key, cipher_confirmed_value FROM student_fields
@@ -680,7 +696,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
               now: ctx.now,
             });
           }
-        } else if (authorizedContact !== null) {
+        } else if (authorizedContact !== null && pre.onboardingVersion !== 3) {
           await enqueueOutboxMessage(client, {
             id: `outbox:sync:${input.syncJobId}`,
             idempotencyKey: `syncack:${input.syncJobId}`,
@@ -708,7 +724,7 @@ export async function runSyncJob(ctx: SyncContext, input: SyncInput): Promise<Sy
           reqRows.rows.map((r) => ({ category: r.category, mandatory: r.mandatory === 1, status: r.status })),
           Number(openConflicts?.count ?? 0),
         );
-        if (progress.complete && pre.appStatus === 'COLLECTING') {
+        if (pre.onboardingVersion !== 3 && progress.complete && pre.appStatus === 'COLLECTING') {
           const contactsOk = await requiredContactFieldsComplete(client, input.applicationId);
           if (contactsOk && authorizedContact !== null) {
             const checklistRev = await queryOne<{ checklist_revision: number }>(

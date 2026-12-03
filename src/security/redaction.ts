@@ -14,7 +14,7 @@ export function redactSecrets(value: string): string {
   return value
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_KEY]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
-    .replace(/\b(authorization|x-api-key|x-admin-token|x-openwa-signature|x-hub-signature-256)\s*:\s*[^\s,;]+/gi, '$1: [REDACTED]')
+    .replace(/\b(authorization|x-api-key|x-admin-token|x-hub-signature-256)\s*:\s*[^\s,;]+/gi, '$1: [REDACTED]')
     .replace(/([?&](?:hub\.)?(?:access_token|verify_token|api_key|token|secret|key)=)[^&\s]+/gi, '$1[REDACTED]');
 }
 

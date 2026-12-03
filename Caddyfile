@@ -7,14 +7,27 @@
 		reverse_proxy api:3000
 	}
 
-	handle /webhooks/openwa {
+	handle /webhooks/whatsapp {
 		request_body {
 			max_size 256KB
 		}
 		reverse_proxy api:3000
 	}
 
-	handle /webhooks/whatsapp {
+	handle /api/portal/*/upload {
+		request_body {
+			max_size 20MB
+		}
+		reverse_proxy api:3000
+	}
+
+	handle /api/portal/*/events {
+		reverse_proxy api:3000 {
+			flush_interval -1
+		}
+	}
+
+	handle /api/* {
 		request_body {
 			max_size 256KB
 		}

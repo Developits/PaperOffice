@@ -6,7 +6,8 @@ describe('administrator command parser', () => {
     expect(parseAdminCommand('APPROVE req-1 token123 Mukter')).toEqual({
       kind: 'APPROVE', caseId: 'req-1', token: 'token123', ownerCode: 'Mukter',
     });
-    expect(parseAdminCommand('APPROVE req-1 token123 Own')?.ownerCode).toBe('Own');
+    const own = parseAdminCommand('APPROVE req-1 token123 Own');
+    expect(own?.kind === 'APPROVE' ? own.ownerCode : null).toBe('Own');
   });
 
   it('rejects unknown owners, extra arguments and unrelated commands', () => {

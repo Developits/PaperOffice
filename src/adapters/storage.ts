@@ -5,6 +5,12 @@ export interface StoredObject {
 
 export interface StagingStorage {
   put(key: string, plaintext: Buffer, keyBytes: Buffer): Promise<StoredObject>;
+  putStream?(
+    key: string,
+    stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+    keyBytes: Buffer,
+    maxBytes: number,
+  ): Promise<StoredObject>;
   read(key: string, keyBytes: Buffer): Promise<Buffer>;
   delete(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;

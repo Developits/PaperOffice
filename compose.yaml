@@ -31,7 +31,7 @@ services:
       postgres:
         condition: service_healthy
     volumes:
-      - staging:/var/lib/paperoffice/staging:ro
+      - staging:/var/lib/paperoffice/staging
       - ${TEMP_ENCRYPTION_KEY_FILE:-./data/keys/temp.key}:/run/secrets/temp.key:ro
       - ${FIELD_ENCRYPTION_KEY_FILE:-./data/keys/field.key}:/run/secrets/field.key:ro
       - ${PASSPORT_HMAC_KEY_FILE:-./data/keys/passport.key}:/run/secrets/passport.key:ro

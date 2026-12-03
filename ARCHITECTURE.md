@@ -1,6 +1,6 @@
-# ARCHITECTURE — WhatsApp Student Document Assistant
+# ARCHITECTURE — PaperOffice Student Document Assistant
 
-**Version:** 3.0 | **Date:** 2026-11-18 | **Status:** proposed technical baseline
+**Version:** 4.0 | **Date:** 2026-12-02 | **Status:** Meta Cloud API (text-only) + Cloudflare Pages Magic-Link Upload Portal + VPS Backend
 
 Read [PRD.md](PRD.md) first. V3.0 replaces the V2.0 serverless design with a single managed-by-owner VPS; all business rules in PRD remain unchanged. Operating in Bangladesh: Phase 0 blockers P0.2 and P0.3 were waived by the owner (2026-11-21); `DIRECT_SENSITIVE_MEDIA_ENABLED` defaults to `true` via configuration and GCP/VPS regions are configurable.
 

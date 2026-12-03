@@ -55,6 +55,52 @@ export class EncryptedFilesystemStorage implements StagingStorage {
     return { byteSize: plaintext.length, sha256: hash.digest('hex') };
   }
 
+  async putStream(
+    key: string,
+    stream: ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
+    keyBytes: Buffer,
+    maxBytes: number,
+  ): Promise<StoredObject> {
+    assertKey(keyBytes);
+    const target = safePath(this.root, key);
+    const partial = `${target}.partial`;
+    await mkdir(resolve(target, '..'), { recursive: true, mode: 0o700 });
+
+    const nonce = randomBytes(NONCE_BYTES);
+    const cipher = createCipheriv('aes-256-gcm', keyBytes, nonce);
+    const hash = createHash('sha256');
+    let byteSize = 0;
+
+    const handle = await open(partial, 'w', 0o600);
+    let closed = false;
+    try {
+      await handle.write(nonce);
+      for await (const rawChunk of stream) {
+        const chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+        if (chunk.length === 0) continue;
+        byteSize += chunk.length;
+        if (byteSize > maxBytes) {
+          throw Object.assign(new Error('UPLOAD_OVERSIZE'), { code: 'UPLOAD_OVERSIZE' });
+        }
+        hash.update(chunk);
+        const encChunk = cipher.update(chunk);
+        if (encChunk.length > 0) await handle.write(encChunk);
+      }
+      const tail = cipher.final();
+      if (tail.length > 0) await handle.write(tail);
+      await handle.write(cipher.getAuthTag());
+      await handle.sync();
+      await handle.close();
+      closed = true;
+      await rename(partial, target);
+      return { byteSize, sha256: hash.digest('hex') };
+    } catch (error) {
+      if (!closed) await handle.close().catch(() => {});
+      await unlink(partial).catch(() => {});
+      throw error;
+    }
+  }
+
   async read(key: string, keyBytes: Buffer): Promise<Buffer> {
     assertKey(keyBytes);
     const bytes = await readFile(safePath(this.root, key));

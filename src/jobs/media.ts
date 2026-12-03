@@ -7,6 +7,7 @@ import { validateMedia, type MediaProvider, type MediaValidation } from '../adap
 import type { StagingStorage } from '../adapters/storage.js';
 import type { FileScanner } from '../security/scanner.js';
 import { withTransaction } from '../repositories/db.js';
+import { notifyPortalUpdate } from '../runtime/portal-events.js';
 
 export interface StageMediaInput {
   readonly mediaId: string;
@@ -70,14 +71,15 @@ async function stageMediaBytes(
   catch (error) {
     if (!(error instanceof ProviderHttpError) || error.message !== 'MEDIA_DOWNLOAD_OVERSIZE') throw error;
     await withTransaction(pool, async (client) => {
-      await client.query("UPDATE documents SET state='QUARANTINED', updated_at=$2 WHERE id=$1", [input.documentId, input.now]);
-      await client.query("UPDATE document_parts SET scan_status='QUARANTINED' WHERE document_id=$1 AND part_code='SINGLE'", [input.documentId]);
+      await client.query("UPDATE documents SET state='QUARANTINED', last_error_code='OVERSIZE', updated_at=$2 WHERE id=$1", [input.documentId, input.now]);
+      await client.query("UPDATE document_parts SET scan_status='QUARANTINED' WHERE document_id=$1", [input.documentId]);
       await client.query(
         `UPDATE inbound_messages SET processing_state='QUARANTINED'
          WHERE id = COALESCE((SELECT source_message_id FROM documents WHERE id=$1), $2)`,
         [input.documentId, input.mediaId],
       );
     });
+    await notifyPortalUpdate(pool, input.applicationId);
     return { ok: false, reason: 'OVERSIZE' };
   }
   const asset = downloaded.mimeType === 'application/octet-stream' && input.hintMimeType
@@ -92,14 +94,15 @@ async function stageMediaBytes(
         [input.documentId, input.mediaId],
       );
       await client.query(
-        `UPDATE documents SET state='QUARANTINED', updated_at=$2 WHERE id=$1`,
-        [input.documentId, input.now],
+        `UPDATE documents SET state='QUARANTINED', last_error_code=$3, updated_at=$2 WHERE id=$1`,
+        [input.documentId, input.now, validation.reason ?? 'UNKNOWN'],
       );
       await client.query(
-        `UPDATE document_parts SET scan_status='QUARANTINED' WHERE document_id=$1 AND part_code='SINGLE'`,
+        `UPDATE document_parts SET scan_status='QUARANTINED' WHERE document_id=$1`,
         [input.documentId],
       );
     });
+    await notifyPortalUpdate(pool, input.applicationId);
     return { ok: false, reason: validation.reason ?? 'UNKNOWN' };
   }
 
@@ -113,14 +116,15 @@ async function stageMediaBytes(
           [input.mediaId],
         );
         await client.query(
-          `UPDATE documents SET state='QUARANTINED', updated_at=$2 WHERE id=$1`,
-          [input.documentId, input.now],
+          `UPDATE documents SET state='QUARANTINED', last_error_code=$3, updated_at=$2 WHERE id=$1`,
+          [input.documentId, input.now, scanResult.reason ?? 'SCAN_QUARANTINED'],
         );
         await client.query(
-          `UPDATE document_parts SET scan_status='QUARANTINED' WHERE document_id=$1 AND part_code='SINGLE'`,
+          `UPDATE document_parts SET scan_status='QUARANTINED' WHERE document_id=$1`,
           [input.documentId],
         );
       });
+      await notifyPortalUpdate(pool, input.applicationId);
       return { ok: false, reason: scanResult.reason ?? 'SCAN_QUARANTINED' };
     }
   }

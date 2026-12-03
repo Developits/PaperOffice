@@ -17,7 +17,8 @@ const config = loadConfig();
 const boss = await startBoss(config);
 const pool = createPool(config.DATABASE_URL, 3);
 const fieldKey = await loadKeyFile(config.FIELD_ENCRYPTION_KEY_FILE, config.ENVIRONMENT);
-const providers = await buildRuntimeProviders(config, pool);
+const storageKey = await loadKeyFile(config.TEMP_ENCRYPTION_KEY_FILE, config.ENVIRONMENT);
+const providers = await buildRuntimeProviders(config, pool, storageKey);
 const approvedTemplates = parseCsv(config.APPROVED_TEMPLATES);
 
 // Triggers are in-memory; every checkpoint, slot and due time is durable in PostgreSQL.

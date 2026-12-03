@@ -1,12 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import type { Config } from '../config.js';
-import { parseCsv } from '../config.js';
 import { disabledMedia, disabledOcr, disabledAi, disabledDrive, disabledSheets } from './disabled.js';
 import type { WhatsAppGateway } from '../adapters/whatsapp.js';
 import { RecordingWhatsappGateway } from '../adapters/whatsapp.js';
-import { OpenWaWhatsappGateway } from '../adapters/openwa-rest.js';
-import { OpenWaDeveloperMediaProvider, OpenWaV5MediaProvider } from '../adapters/openwa-developer-media.js';
 import { MetaWhatsappGateway } from '../adapters/whatsapp-rest.js';
+import { PortalOrMockMediaProvider, StagedPortalMediaProvider } from '../adapters/portal-media.js';
 import type { MediaProvider } from '../adapters/media.js';
 import { MockMediaProvider } from '../adapters/media.js';
 import type { OcrProvider } from '../adapters/document-ai.js';
@@ -50,7 +48,11 @@ const WORKSPACE_SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
 ] as const;
 
-export async function buildRuntimeProviders(config: Config, pool?: Pool): Promise<RuntimeProviders> {
+export async function buildRuntimeProviders(
+  config: Config,
+  pool?: Pool,
+  storageKey?: Buffer,
+): Promise<RuntimeProviders> {
   const storage = new EncryptedFilesystemStorage(config.TEMP_STORAGE_ROOT);
   const scanner: FileScanner = config.SCANNER_MODE === 'native'
     ? (config.SCANNER_SOCKET_PATH
@@ -59,9 +61,12 @@ export async function buildRuntimeProviders(config: Config, pool?: Pool): Promis
     : new MockScanner();
 
   if (config.PROVIDER_MODE !== 'live') {
+    const mockMedia = new MockMediaProvider();
     return {
       whatsapp: new RecordingWhatsappGateway(),
-      media: new MockMediaProvider(),
+      media: storageKey
+        ? new PortalOrMockMediaProvider(new StagedPortalMediaProvider(storage, storageKey), mockMedia)
+        : mockMedia,
       ocr: new MockDocumentAi(config.DOCUMENT_AI_LOCATION),
       ai: new MockVertexAi(),
       drive: new MockDriveAdapter(),
@@ -71,59 +76,22 @@ export async function buildRuntimeProviders(config: Config, pool?: Pool): Promis
     };
   }
 
-  let whatsapp: WhatsAppGateway;
-  let media: MediaProvider;
-  if (config.WHATSAPP_PROVIDER === 'openwa') {
-    if (config.OPENWA_API_KEY.length === 0 || config.OPENWA_SESSION_ID.length === 0) {
-      throw new Error('OPENWA_API_KEY_AND_SESSION_ID_REQUIRED_FOR_LIVE_MODE');
-    }
-    const openwa = new OpenWaWhatsappGateway({
-      baseUrl: config.OPENWA_BASE_URL,
-      apiKey: config.OPENWA_API_KEY,
-      sessionId: config.OPENWA_SESSION_ID,
-      timeoutMs: config.OPENWA_TIMEOUT_MS,
-    });
-    whatsapp = openwa;
-    media = config.OPENWA_MEDIA_MODE === 'production-v5'
-      ? new OpenWaV5MediaProvider({
-        baseUrl: config.OPENWA_BASE_URL,
-        apiKey: config.OPENWA_API_KEY,
-        sessionId: config.OPENWA_SESSION_ID,
-        timeoutMs: config.OPENWA_TIMEOUT_MS,
-        ...(config.LIVE_PILOT_WA_ALLOWLIST
-          ? { allowedChatIds: parseCsv(config.LIVE_PILOT_WA_ALLOWLIST).map((phone) => `${phone}@c.us`) }
-          : {}),
-      })
-      : openwa;
-  } else {
-    const allowedHosts = parseCsv(config.META_ALLOWED_DOWNLOAD_HOSTS);
-    const meta = new MetaWhatsappGateway({
-      baseUrl: config.META_BASE_URL,
-      graphVersion: config.META_GRAPH_VERSION,
-      phoneNumberId: config.META_PHONE_NUMBER_ID,
-      accessToken: config.META_ACCESS_TOKEN,
-      allowedDownloadHosts: allowedHosts.length > 0
-        ? allowedHosts
-        : ['graph.facebook.com', 'lookaside.fbsbx.com'],
-    });
-    whatsapp = meta;
-    media = meta;
-  }
+  const whatsapp: WhatsAppGateway = new MetaWhatsappGateway({
+    baseUrl: config.META_BASE_URL,
+    graphVersion: config.META_GRAPH_VERSION,
+    phoneNumberId: config.META_PHONE_NUMBER_ID,
+    accessToken: config.META_ACCESS_TOKEN,
+  });
 
   if (config.LIVE_MESSAGING_ONLY) {
     return { whatsapp, media: disabledMedia, ocr: disabledOcr, ai: disabledAi,
       drive: disabledDrive, sheets: disabledSheets, scanner, storage };
   }
 
-  if (config.OPENWA_MEDIA_MODE === 'developer-staging') {
-    media = new OpenWaDeveloperMediaProvider({
-      baseUrl: config.OPENWA_BASE_URL, apiKey: config.OPENWA_API_KEY,
-      sessionId: config.OPENWA_SESSION_ID, timeoutMs: config.OPENWA_TIMEOUT_MS,
-      allowedChatIds: parseCsv(config.LIVE_PILOT_WA_ALLOWLIST).map((phone) => `${phone}@c.us`),
-    });
-    return { whatsapp, media, ocr: disabledOcr, ai: disabledAi,
-      drive: disabledDrive, sheets: disabledSheets, scanner, storage };
+  if (!storageKey) {
+    throw new Error('STORAGE_KEY_REQUIRED_FOR_LIVE_PORTAL_MEDIA');
   }
+  const media: MediaProvider = new StagedPortalMediaProvider(storage, storageKey);
 
   if (config.GOOGLE_APPLICATION_CREDENTIALS_FILE.length === 0) {
     throw new Error('GOOGLE_APPLICATION_CREDENTIALS_FILE_REQUIRED_FOR_LIVE_MODE');

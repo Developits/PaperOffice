@@ -1,12 +1,10 @@
-# PRD — WhatsApp Student Document Assistant
+# PRD — PaperOffice Student Document Assistant
 
-**Version:** 3.0 | **Date:** 2026-11-18 (updated 2026-11-21) | **Status:** full build authorized; operating in Bangladesh (P0.2/P0.3 waived by owner)
+**Version:** 4.0 | **Date:** 2026-12-02 | **Status:** WhatsApp text-only (Meta Cloud API) + Cloudflare Pages Magic-Link Upload Portal + `/admin` exceptions dashboard
 
 ## 1. Product objective
 
-Automate student onboarding and document collection inside WhatsApp for a student consultancy. Applicants can send documents one at a time over multiple days, confirm extracted information, and receive an up-to-date list of missing documents. Staff manage verified student files in Google Drive and student records in Google Sheets.
-
-This specification supersedes the earlier web upload form, the all-documents-at-once submission and final-only Drive/Sheets storage. **There is no student-facing upload website in the requested MVP.** Direct WhatsApp attachments and in-chat verification are the desired product experience, subject to the production policy gate below.
+Automate student onboarding and document collection using **WhatsApp (text, interactive buttons & templates only via Official Meta Cloud API)** for Q&A, reminders, and final confirmation, paired with a **zero-login Magic-Link Upload Portal on Cloudflare Pages** for all document uploads. OpenWA and all WhatsApp media attachments are retired to prevent WhatsApp account restrictions. Staff manage verified student files in Google Drive, student records in Google Sheets, daily approvals via 1-tap WhatsApp buttons, and exceptions via `/admin` (or SSH CLI).
 
 ## 2. Decisions and scope
 

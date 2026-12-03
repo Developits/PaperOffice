@@ -75,7 +75,7 @@ describe('Meta Cloud REST adapter', () => {
     function fakeUrl(): string { return fake.baseUrl; }
     const gateway = new MetaWhatsappGateway({
       baseUrl: fake.baseUrl, graphVersion: 'v21.0', phoneNumberId: 'phone-1',
-      accessToken: 'test-token', allowedDownloadHosts: ['127.0.0.1'],
+      accessToken: 'test-token',
     });
 
     const result = await gateway.send({
@@ -107,11 +107,6 @@ describe('Meta Cloud REST adapter', () => {
       type: 'template',
       template: { name: 'doc_reminder_bn', language: { code: 'bn' } },
     });
-
-    const resolved = await gateway.resolveMedia('media-1');
-    expect(resolved.mimeType).toBe('image/png');
-    await expect(gateway.downloadMedia('https://attacker.example/x')).rejects.toThrow('MEDIA_HOST_NOT_ALLOWED');
-    await expect(gateway.downloadMedia(`${fake.baseUrl}/redirect-evil`)).rejects.toThrow('MEDIA_HOST_NOT_ALLOWED');
   });
 });
 

@@ -19,14 +19,14 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 192m
+    mem_limit: 384m
     cpus: 0.5
     pids_limit: 64
     environment:
       ENVIRONMENT: production
       PROVIDER_MODE: "${PROVIDER_MODE:-live}"
       DIRECT_SENSITIVE_MEDIA_ENABLED: "${DIRECT_SENSITIVE_MEDIA_ENABLED:-true}"
-      NODE_OPTIONS: "--max-old-space-size=128"
+      NODE_OPTIONS: "--max-old-space-size=256"
   worker:
     read_only: true
     cap_drop: [ALL]

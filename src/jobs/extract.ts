@@ -51,8 +51,12 @@ const GATED = ['AWAITING_OWNER_APPROVAL', 'PASSPORT_SYNCING'];
 export async function runExtraction(ctx: ExtractContext, input: ExtractInput): Promise<ExtractOutcome> {
   await ctx.execution?.assert();
   const route = await ctx.pool.query<{ status: string; owner_id: string | null; owner_approved_at: string | null; onboarding_version: number; onboarding_step: string | null }>('SELECT status,owner_id,owner_approved_at,onboarding_version,onboarding_step FROM applications WHERE id=$1',[input.applicationId]);
-  if (route.rows[0]?.status === 'PASSPORT_RECOVERY' && (input.documentType !== 'PASSPORT' || !route.rows[0].owner_id || !route.rows[0].owner_approved_at)) return {ok:false,reason:'OWNER_GATE_BLOCKS_OCR'};
-  if (route.rows[0]?.onboarding_version === 2 && route.rows[0].onboarding_step !== 'READY' && input.documentType !== 'PASSPORT') return { ok:false,reason:'ONBOARDING_NOT_READY' };
+  const r = route.rows[0];
+  if (r?.onboarding_version === 3 && (!r.owner_id || !r.owner_approved_at || !['COLLECTING', 'AWAITING_FINAL_CONFIRMATION', 'COMPLETE'].includes(r.status))) {
+    return { ok: false, reason: 'OWNER_GATE_BLOCKS_OCR' };
+  }
+  if (r?.status === 'PASSPORT_RECOVERY' && (input.documentType !== 'PASSPORT' || !r.owner_id || !r.owner_approved_at)) return {ok:false,reason:'OWNER_GATE_BLOCKS_OCR'};
+  if (r?.onboarding_version === 2 && r.onboarding_step !== 'READY' && input.documentType !== 'PASSPORT') return { ok:false,reason:'ONBOARDING_NOT_READY' };
   if (!ctx.quota || (input.documentType !== null && schemaSpecFor(input.documentType).fileOnly)) return runExtractionCore(ctx, input);
   const app = await ctx.pool.query<{ status: string }>('SELECT status FROM applications WHERE id=$1', [input.applicationId]);
   if (!app.rows[0]) return { ok: false, reason: 'APPLICATION_NOT_FOUND' };

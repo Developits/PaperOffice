@@ -28,15 +28,11 @@ function postMeta(target: ReturnType<typeof app>, body: string, secret: string) 
 }
 
 describe('selected webhook routes', () => {
-  it.each(['openwa', 'meta'])('only registers GET and POST routes for %s', async (provider) => {
-    const paths = { openwa: '/webhooks/openwa', meta: '/webhooks/whatsapp' };
-    const target = app({ WHATSAPP_PROVIDER: provider });
-    for (const [name, path] of Object.entries(paths)) {
-      for (const method of ['GET', 'POST']) {
-        const response = await target.request(path, { method });
-        if (name !== provider) expect(response.status).toBe(404);
-        else expect(response.status).not.toBe(404);
-      }
+  it('only registers GET and POST routes for meta (openwa removed)', async () => {
+    const target = app();
+    for (const method of ['GET', 'POST'] as const) {
+      expect((await target.request('/webhooks/openwa', { method })).status).toBe(404);
+      expect((await target.request('/webhooks/whatsapp', { method })).status).not.toBe(404);
     }
   });
 
@@ -50,15 +46,6 @@ describe('selected webhook routes', () => {
     expect((await postMeta(target, metaBody('wrong-waba', 'phone-1'), 'synthetic-secret')).status).toBe(403);
     expect((await postMeta(target, metaBody('waba-1', 'wrong-phone'), 'synthetic-secret')).status).toBe(403);
     expect((await postMeta(target, metaBody('waba-1', 'phone-1'), 'wrong-secret')).status).toBe(403);
-  });
-
-  it('preserves selected OpenWA signed probes', async () => {
-    const body = JSON.stringify({ event: 'test', sessionId: 'session-1', data: {} });
-    const response = await app({ OPENWA_WEBHOOK_SECRET: 'synthetic-secret', OPENWA_SESSION_ID: 'session-1' })
-      .request('/webhooks/openwa', { method: 'POST', body, headers: {
-        'x-openwa-signature': `sha256=${createHmac('sha256', 'synthetic-secret').update(body).digest('hex')}`,
-      } });
-    expect(response.status).toBe(200);
   });
 
   it.each(['META_WABA_ID', 'META_PHONE_NUMBER_ID', 'META_APP_SECRET', 'META_VERIFY_TOKEN'])('rejects unconfigured %s for the selected Meta provider', async (field) => {
@@ -75,7 +62,7 @@ describe('selected webhook routes', () => {
       }
     }
   });
-  it('rejects the audit empty-key Meta forgery with default OpenWA configuration', async () => {
-    expect((await postMeta(app(), metaBody(), '')).status).toBe(404);
+  it('rejects the audit empty-key Meta forgery', async () => {
+    expect((await postMeta(app(), metaBody(), '')).status).toBe(403);
   });
 });

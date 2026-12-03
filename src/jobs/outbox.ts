@@ -19,7 +19,7 @@ export interface DispatchResult {
   cancelled: number;
 }
 
-const GATED_STATUSES = ['AWAITING_OWNER_APPROVAL', 'PASSPORT_SYNCING', 'PASSPORT_RECOVERY'];
+const GATED_STATUSES = ['AWAITING_OWNER_APPROVAL', 'AWAITING_PHONE_LINK', 'PASSPORT_SYNCING', 'PASSPORT_RECOVERY'];
 
 function safeDecryptWaAddress(cipher: string | null | undefined, fieldKey: Buffer, fallback: string): string {
   if (!cipher) return fallback;
@@ -54,11 +54,12 @@ export async function dispatchOutbox(
   const queued = await pool.query<{
     id: string; contact_id: string; application_id: string | null;
     recipient_role: 'STUDENT' | 'ADMIN'; message_kind: string; cipher_minimal_payload: string;
+    cipher_meta: string | null;
     expected_batch_generation: number | null; attempt_count: number;
     cipher_wa_address: string | null; last_inbound_at: Date | null;
   }>(
     `SELECT o.id, o.contact_id, o.application_id, o.recipient_role, o.message_kind,
-            o.cipher_minimal_payload, o.expected_batch_generation, o.attempt_count,
+            o.cipher_minimal_payload, o.cipher_meta, o.expected_batch_generation, o.attempt_count,
             c.cipher_wa_address, c.last_inbound_at
      FROM outbox o
      JOIN contacts c ON c.id = o.contact_id
@@ -100,7 +101,9 @@ export async function dispatchOutbox(
       }
       const recovery = state.status === 'PASSPORT_RECOVERY' && ['PASSPORT_RECOVERY_REQUEST','REVIEW_PREVIEW','PASSPORT_NEEDS_CLARIFICATION','REQUEST_SENSITIVE_CONSENT','CONSENT_GRANTED'].includes(row.message_kind)
         && (await pool.query(`SELECT 1 FROM applications WHERE id=$1 AND owner_id IS NOT NULL AND owner_approved_at IS NOT NULL`,[row.application_id])).rowCount === 1;
-      if (row.recipient_role === 'STUDENT' && GATED_STATUSES.includes(state.status) && !recovery) {
+      const neutralGateAck = (state.status === 'AWAITING_OWNER_APPROVAL' && row.message_kind === 'OWNER_GATE_WAITING')
+        || (state.status === 'AWAITING_PHONE_LINK' && row.message_kind === 'PHONE_LINK_WAITING');
+      if (row.recipient_role === 'STUDENT' && GATED_STATUSES.includes(state.status) && !recovery && !neutralGateAck) {
         const cancelled = await pool.query(
           `UPDATE outbox SET state='CANCELLED', updated_at=$2
            WHERE id=$1 AND state IN ('QUEUED','RETRY')`, [row.id, config.now],
@@ -135,6 +138,17 @@ export async function dispatchOutbox(
     }
 
     const text = decryptField(row.cipher_minimal_payload, config.fieldKey);
+    let meta: {
+      buttons?: readonly { readonly id: string; readonly title: string }[];
+      template?: { readonly name: string; readonly languageCode: 'en' | 'bn'; readonly parameters?: readonly string[] };
+    } = {};
+    if (row.cipher_meta) {
+      try {
+        meta = JSON.parse(decryptField(row.cipher_meta, config.fieldKey)) as typeof meta;
+      } catch {
+        // Ignore malformed optional metadata; fall back to plain text.
+      }
+    }
 
     // Atomically claim the row so concurrent worker/scheduler loops cannot double-send.
     const claimed = await pool.query<{ attempt_count: number }>(
@@ -154,6 +168,8 @@ export async function dispatchOutbox(
         toWaAddress,
         kind: row.message_kind,
         text,
+        ...(meta.buttons ? { buttons: meta.buttons } : {}),
+        ...(meta.template ? { template: meta.template } : {}),
       });
       await pool.query(
         `UPDATE outbox SET state=$2, provider_message_id=$3, updated_at=$4 WHERE id=$1 AND state='SENDING'`,

@@ -42,31 +42,7 @@ export const configSchema = z.object({
   TEMP_RETENTION_DAYS: z.coerce.number().int().positive().default(7),
   POST_SYNC_TEMP_RETENTION_HOURS: z.coerce.number().int().positive().default(24),
 
-  // WhatsApp channel provider ('openwa' self-hosted primary; 'meta' optional)
-  WHATSAPP_PROVIDER: z.enum(['meta', 'openwa']).default('openwa'),
-
-  // OpenWA self-hosted WhatsApp gateway (unofficial WhatsApp Web session).
-  // Webhook: POST /webhooks/openwa, signed with OPENWA_WEBHOOK_SECRET.
-  OPENWA_BASE_URL: z.string().default('http://127.0.0.1:2785'),
-  // 'disabled': media blocked; 'developer-staging': loopback allowlist intake only (no OCR/Drive);
-  // 'production-v5': bounded v5 media download wired to full live OCR/AI/Drive/Sheets pipeline.
-  OPENWA_MEDIA_MODE: z.enum(['disabled', 'developer-staging', 'production-v5']).default('disabled'),
-  OPENWA_API_KEY: z.string().default(''),
-  OPENWA_SESSION_ID: z.string().default(''),
-  // Operator-managed evidence snapshot from authenticated provider phone/LID mapping.
-  // Never populate from contact cards, message text, or event timing.
-  OPENWA_VERIFIED_LID_BINDINGS: z.string().default('{}').transform((value, ctx) => {
-    try {
-      return z.record(z.string().regex(/^[0-9]+@lid$/), z.string().regex(/^[1-9][0-9]{1,14}$/)).parse(JSON.parse(value));
-    } catch {
-      ctx.addIssue({ code: 'custom', message: 'INVALID_OPENWA_VERIFIED_LID_BINDINGS' });
-      return z.NEVER;
-    }
-  }),
-  OPENWA_WEBHOOK_SECRET: z.string().default(''),
-  OPENWA_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
-
-  // Meta WhatsApp Cloud API (optional fallback)
+  // Meta WhatsApp Cloud API (text, interactive buttons & templates only — no media)
   META_BASE_URL: z.string().default('https://graph.facebook.com'),
   META_GRAPH_VERSION: z.string().default('v21.0'),
   META_APP_SECRET: z.string().default(''),
@@ -74,7 +50,14 @@ export const configSchema = z.object({
   META_WABA_ID: z.string().default(''),
   META_PHONE_NUMBER_ID: z.string().default(''),
   META_VERIFY_TOKEN: z.string().default(''),
-  META_ALLOWED_DOWNLOAD_HOSTS: z.string().default('graph.facebook.com,lookaside.fbsbx.com'),
+
+  // Cloudflare Pages Magic-Link Upload Portal & Admin Web Dashboard
+  PORTAL_BASE_URL: z.string().default('http://localhost:5173'),
+  CORS_ORIGIN: z.string().default('http://localhost:5173'),
+  COOKIE_DOMAIN: z.string().default(''),
+  COOKIE_SECURE: truthy.default(false),
+  UPLOAD_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  ADMIN_SESSION_TTL_HOURS: z.coerce.number().int().positive().default(24),
 
   // Google Cloud (Document AI + Vertex AI)
   GCP_PROJECT_ID: z.string().default(''),
@@ -105,45 +88,9 @@ export const configSchema = z.object({
   BACKUP_DRIVE_FOLDER_ID: z.string().default(''),
   BACKUP_RETENTION_DAYS: z.coerce.number().int().positive().default(14),
 }).superRefine((config, ctx) => {
-  if (config.OPENWA_MEDIA_MODE === 'production-v5') {
-    let privateHost = false;
-    try {
-      const base = new URL(config.OPENWA_BASE_URL);
-      privateHost = base.protocol === 'http:'
-        && (base.hostname === '127.0.0.1' || /^[a-z0-9][a-z0-9-]{0,62}$/.test(base.hostname))
-        && !base.username && !base.password && base.pathname === '/' && !base.search && !base.hash;
-    } catch { /* fail closed */ }
-    if (config.PROVIDER_MODE !== 'live' || config.WHATSAPP_PROVIDER !== 'openwa'
-        || config.LIVE_MESSAGING_ONLY || !config.DIRECT_SENSITIVE_MEDIA_ENABLED
-        || config.SCANNER_MODE !== 'native' || !config.SCANNER_SOCKET_PATH.startsWith('/')
-        || !config.OPENWA_API_KEY || !config.OPENWA_SESSION_ID || !config.OPENWA_WEBHOOK_SECRET || !privateHost) {
-      ctx.addIssue({ code: 'custom', message: 'OPENWA_PRODUCTION_V5_REQUIRES_LIVE_OPENWA_PRIVATE_HOST_NATIVE_SCANNER_AND_SENSITIVE_INTAKE' });
-    }
-  }
-  if (config.OPENWA_MEDIA_MODE === 'developer-staging') {
-    let loopback = false;
-    try {
-      const base = new URL(config.OPENWA_BASE_URL);
-      loopback = base.protocol === 'http:' && base.hostname === '127.0.0.1'
-        && !base.username && !base.password && base.pathname === '/' && !base.search && !base.hash;
-    } catch { /* fail closed */ }
-    if (config.PROVIDER_MODE !== 'live' || config.WHATSAPP_PROVIDER !== 'openwa'
-        || config.LIVE_MESSAGING_ONLY || !config.DIRECT_SENSITIVE_MEDIA_ENABLED
-        || config.SCANNER_MODE !== 'native' || !config.SCANNER_SOCKET_PATH.startsWith('/')
-        || !config.LIVE_PILOT_WA_ALLOWLIST || !config.LIVE_PILOT_WA_ALLOWLIST.split(',').every((phone) => /^[1-9][0-9]{6,14}$/.test(phone))
-        || !config.OPENWA_API_KEY || !config.OPENWA_SESSION_ID || !config.OPENWA_WEBHOOK_SECRET || !loopback) {
-      ctx.addIssue({ code: 'custom', message: 'OPENWA_DEVELOPER_STAGING_REQUIRES_LIVE_OPENWA_LOOPBACK_NATIVE_SENSITIVE_INTAKE_AND_ALLOWLIST' });
-    }
-  }
   if (config.PROVIDER_MODE === 'live' && !config.LIVE_MESSAGING_ONLY && config.DIRECT_SENSITIVE_MEDIA_ENABLED
       && (config.SCANNER_MODE !== 'native' || !config.SCANNER_SOCKET_PATH.startsWith('/'))) {
     ctx.addIssue({ code: 'custom', message: 'LIVE_INTAKE_REQUIRES_ISOLATED_NATIVE_SCANNER' });
-  }
-  if (Object.keys(config.OPENWA_VERIFIED_LID_BINDINGS).length > 0 && (
-    !config.OPENWA_SESSION_ID || !config.LIVE_PILOT_WA_ALLOWLIST
-    || Object.values(config.OPENWA_VERIFIED_LID_BINDINGS).some((phone) => !config.LIVE_PILOT_WA_ALLOWLIST.split(',').includes(phone))
-  )) {
-    ctx.addIssue({ code: 'custom', message: 'OPENWA_BINDINGS_REQUIRE_PINNED_SESSION_AND_APPROVED_PHONES' });
   }
   if (config.LIVE_MESSAGING_ONLY && (
     config.PROVIDER_MODE !== 'live' || config.DIRECT_SENSITIVE_MEDIA_ENABLED

@@ -1,4 +1,7 @@
 import { handleDetails, isDetailsStep } from './onboarding-details.js';
+import { handleOnboardingV3Step } from './onboarding-v3.js';
+import { applyFinalConfirmation } from './final-confirmation.js';
+import { rotateUploadToken } from '../repositories/portal-tokens.js';
 import { randomUUID } from 'node:crypto';
 import { pilotRecipientAllowed, canonicalPilotAddress } from '../security/live-pilot.js';
 import type { Pool, PoolClient } from 'pg';
@@ -19,7 +22,7 @@ import { hmacHex, hmacToken, normalizePassportNumber } from '../security/hmac.js
 import { maskPassport } from '../security/redaction.js';
 import {
   PRIVACY_NOTICE_VERSION, grantSensitiveMediaConsent, privacyAcknowledged,
-  withdrawSensitiveMediaConsent, hasValidSensitiveMediaConsent, sensitiveIntakeAllowed,
+  withdrawSensitiveMediaConsent, hasValidSensitiveMediaConsent,
 } from './consent.js';
 import { handleAdminMessage, parseAdminCommand } from './admin.js';
 import { maskPreview, extractionWarnings } from './confirmation.js';
@@ -46,6 +49,8 @@ export interface InboundContext {
   readonly sensitiveMediaEnabled?: boolean;
   readonly reviewDeferSeconds?: number;
   readonly tempRetentionDays?: number;
+  readonly portalBaseUrl?: string;
+  readonly uploadTokenTtlDays?: number;
 }
 
 export type InboundOutcomeKind =
@@ -61,7 +66,7 @@ export interface InboundOutcome {
   readonly kind: InboundOutcomeKind;
 }
 
-const GATED_STATUSES = ['AWAITING_OWNER_APPROVAL', 'PASSPORT_SYNCING'];
+const GATED_STATUSES = ['AWAITING_OWNER_APPROVAL', 'AWAITING_PHONE_LINK', 'PASSPORT_SYNCING'];
 
 interface AppRow {
   id: string;
@@ -165,6 +170,8 @@ export async function handleInboundMessage(
       keyVersion: ctx.keyVersion,
       adminAllowlist: ctx.adminAllowlist,
       tokenKey: ctx.tokenKey,
+      ...(ctx.portalBaseUrl !== undefined ? { portalBaseUrl: ctx.portalBaseUrl } : {}),
+      ...(ctx.uploadTokenTtlDays !== undefined ? { uploadTokenTtlDays: ctx.uploadTokenTtlDays } : {}),
     }, { fromWa: event.from, text: rawBody, now: ctx.now });
     const contactId = await withTransaction(pool, (client) => findOrCreateContact(client, {
       waAddress: event.from, waHmacKey: ctx.waHmacKey, fieldKey: ctx.fieldKey,
@@ -192,7 +199,8 @@ export async function handleInboundMessage(
 
   const deferred: {
     status: { applicationId: string; contactId: string; locale: Locale; messageId: string } | null;
-  } = { status: null };
+    finalConfirm: { applicationId: string; contactId: string; code: string } | null;
+  } = { status: null, finalConfirm: null };
 
   const outcome = await withTransaction(pool, async (client): Promise<InboundOutcome> => {
     const contactId = await findOrCreateContact(client, {
@@ -214,6 +222,7 @@ export async function handleInboundMessage(
     let kind: InboundOutcomeKind = 'IGNORED';
     let outboxKind: string | null = null;
     let payload = '';
+    let outboxButtons: readonly { readonly id: string; readonly title: string }[] | undefined;
     let jobDocumentId: string | null = null;
     let jobKind: 'ingest' | 'extract' | 'sync' | 'dispatch' = 'dispatch';
 
@@ -247,81 +256,29 @@ export async function handleInboundMessage(
       payload = privacyNoticeMessage();
       kind = 'PRIVACY_NOTICE';
     } else if (app !== null && (event.type === 'image' || event.type === 'document')) {
-      // 3. Inbound media attachment -> stage securely; never reply while gated.
-      const allowed = sensitiveIntakeAllowed({
-        featureEnabled: ctx.sensitiveMediaEnabled ?? true,
-        privacyAcked: await privacyAcknowledged(client, app.id),
-        consentValid: await hasValidSensitiveMediaConsent(client, { applicationId: app.id, contactId }),
-      });
-      if (!allowed) {
-        kind = 'POLICY_BLOCKED';
-        if (!isGated && !isPaused) {
-          outboxKind = 'SENSITIVE_MEDIA_GUIDANCE';
-          payload = !(ctx.sensitiveMediaEnabled ?? true)
-            ? t(app.locale, 'Document intake is currently unavailable. Do not send documents; contact staff for assistance.',
-              'নথি সংগ্রহ বর্তমানে বন্ধ। নথি পাঠাবেন না; সহায়তার জন্য কর্মীদের সাথে যোগাযোগ করুন।')
-            : !(await privacyAcknowledged(client, app.id))
-              ? privacyNoticeMessage()
-              : sensitiveMediaConsentMessage(app.locale);
+      // 3. WhatsApp media is never downloaded or staged (prevents WhatsApp account restrictions).
+      // Direct the student to their personal Magic Upload Link (or ask them to finish Q&A first).
+      kind = 'POLICY_BLOCKED';
+      if (!isGated && !isPaused) {
+        if (app.owner_id !== null && ['COLLECTING', 'AWAITING_FINAL_CONFIRMATION', 'COMPLETE'].includes(app.status)) {
+          const token = await rotateUploadToken(client, {
+            applicationId: app.id,
+            contactId,
+            tokenKey: ctx.tokenKey,
+            ttlDays: ctx.uploadTokenTtlDays ?? 30,
+            now: ctx.now,
+          });
+          const link = `${(ctx.portalBaseUrl ?? 'http://localhost:5173').replace(/\/+$/, '')}/u/${token.rawToken}`;
+          outboxKind = 'PORTAL_LINK';
+          payload = t(app.locale,
+            `Please do not send files in WhatsApp. Upload your documents safely using your personal link:\n${link}`,
+            `অনুগ্রহ করে হোয়াটসঅ্যাপে ফাইল পাঠাবেন না। আপনার ব্যক্তিগত লিংকের মাধ্যমে নিরাপদে নথি আপলোড করুন:\n${link}`);
+        } else {
+          outboxKind = 'PORTAL_UPLOAD_GUIDANCE';
+          payload = t(app.locale,
+            'Please do not send files in WhatsApp. Finish answering the questions first, and we will send you a personal upload link.',
+            'অনুগ্রহ করে হোয়াটসঅ্যাপে ফাইল পাঠাবেন না। আগে প্রশ্নগুলোর উত্তর দিন, তারপর আমরা আপনার ব্যক্তিগত আপলোড লিংক পাঠাব।');
         }
-      } else {
-        const docId = `doc:${randomUUID()}`;
-        const partId = `part:${randomUUID()}`;
-        const seqRow = await queryOne<{ next_seq: string }>(
-          client,
-          `SELECT COALESCE(MAX(queue_sequence), 0) + 1 AS next_seq FROM documents WHERE application_id=$1`,
-          [app.id],
-        );
-        const nextSeq = Number(seqRow?.next_seq ?? 1);
-        const batchRow = await queryOne<{ batch_generation: number }>(
-          client,
-          `UPDATE applications
-           SET last_media_at=$2, batch_generation=batch_generation+1, updated_at=$2
-           WHERE id=$1 RETURNING batch_generation`,
-          [app.id, ctx.now],
-        );
-        const batchGen = batchRow?.batch_generation ?? 1;
-        const retentionDays = ctx.tempRetentionDays ?? 7;
-        const expiresAt = new Date(new Date(ctx.now).getTime() + retentionDays * 86_400_000).toISOString();
-
-        // Accept message in inbox first so documents.source_message_id FK succeeds!
-        const acceptedMedia = await acceptInbound(client, {
-          messageId: event.messageId,
-          contactId,
-          applicationId: app.id,
-          kind: event.type,
-          summary: `media:${event.mediaId ?? 'unknown'}`,
-          fieldKey: ctx.fieldKey,
-          keyVersion: ctx.keyVersion,
-          now: ctx.now,
-          jobId: `job:${randomUUID()}`,
-          jobKind: 'ingest',
-        });
-        if (!acceptedMedia) return { accepted: false, contactId, applicationId: app.id, kind: 'DUPLICATE' };
-
-        const initialCategory = app.status === 'AWAITING_PASSPORT' || app.status === 'PASSPORT_RECOVERY'
-          ? 'PASSPORT'
-          : null;
-        await client.query(
-          `INSERT INTO documents
-             (id, application_id, source_message_id, category, state, queue_sequence,
-              batch_generation, created_at, updated_at)
-           VALUES ($1,$2,$3,$4,'RECEIVED',$5,$6,$7,$7)`,
-          [docId, app.id, event.messageId, initialCategory, nextSeq, batchGen, ctx.now],
-        );
-        await client.query(
-          `INSERT INTO document_parts
-             (id, document_id, part_code, cipher_media_id, mime_type, scan_status, temporary_expires_at, created_at)
-           VALUES ($1,$2,'SINGLE',$3,$4,'PENDING',$5,$6)`,
-          [partId, docId, event.mediaId ? encryptField(event.mediaId, ctx.fieldKey, ctx.keyVersion) : null,
-            event.mimeType ?? null, expiresAt, ctx.now],
-        );
-        await client.query(
-          `UPDATE jobs SET document_id=$2 WHERE idempotency_key=$1`,
-          [`inbound:${event.messageId}`, docId],
-        );
-        await recordInboundActivity(client, contactId, app.id, ctx.now);
-        return { accepted: true, contactId, applicationId: app.id, kind: 'MEDIA_STAGED' };
       }
     } else if (app !== null && !isGated) {
       // 4. Text / button commands (suppressed completely while awaiting owner approval or passport sync).
@@ -329,14 +286,14 @@ export async function handleInboundMessage(
         kind = 'IGNORED';
       } else if (text === 'PRIVACY_ACK' && app.status === 'ONBOARDING' && app.owner_id === null && !(await privacyAcknowledged(client,app.id))) {
         await client.query(
-          `UPDATE applications SET status='AWAITING_PASSPORT', onboarding_step='PASSPORT_FIRST', onboarding_version=2,
+          `UPDATE applications SET status='ONBOARDING', onboarding_step='CONSENT_SENSITIVE', onboarding_version=3,
              privacy_notice_version=$2, privacy_ack_at=$3,
              revision=revision+1, updated_at=$3
            WHERE id=$1 AND status='ONBOARDING'`,
           [app.id, PRIVACY_NOTICE_VERSION, ctx.now],
         );
-        outboxKind = 'REQUEST_PASSPORT';
-        payload = 'Please send your PASSPORT bio page first (clear photo or PDF).';
+        outboxKind = 'REQUEST_SENSITIVE_CONSENT';
+        payload = sensitiveMediaConsentMessage(app.locale);
         kind = 'PRIVACY_ACK';
       } else if (text === 'CONSENT_SENSITIVE') {
         if (await privacyAcknowledged(client, app.id)) {
@@ -344,8 +301,17 @@ export async function handleInboundMessage(
             applicationId: app.id, contactId, now: ctx.now,
           });
           kind = 'CONSENT_GRANTED';
-          outboxKind = 'CONSENT_GRANTED';
-          payload = t(app.locale, 'Sensitive-media consent recorded.', 'সংবেদনশীল নথির সম্মতি সংরক্ষিত হয়েছে।');
+          if (app.onboarding_version === 3) {
+            await client.query(
+              `UPDATE applications SET onboarding_step='PASSPORT_NUMBER', revision=revision+1, updated_at=$2 WHERE id=$1`,
+              [app.id, ctx.now],
+            );
+            outboxKind = 'ASK_PASSPORT_NUMBER';
+            payload = 'Consent recorded. Please send your Passport Number (e.g. A12345678).';
+          } else {
+            outboxKind = 'CONSENT_GRANTED';
+            payload = t(app.locale, 'Sensitive-media consent recorded.', 'সংবেদনশীল নথির সম্মতি সংরক্ষিত হয়েছে।');
+          }
           const pendingQuestion = app.onboarding_step === 'DEGREE' ? askDegreeMessage()
             : app.onboarding_step === 'INSIDE_ITALY' ? askInsideItalyMessage()
               : app.onboarding_step === 'COUNTRY' ? askCountryMessage()
@@ -409,6 +375,10 @@ export async function handleInboundMessage(
             'পরের জন্য রাখা হলো। প্রস্তুত হলে CONTINUE লিখুন।');
           kind = 'REVIEW_DEFERRED';
         }
+      } else if (text.startsWith('CONFIRM ') && app.onboarding_version === 3 && app.status === 'AWAITING_FINAL_CONFIRMATION') {
+        const suppliedCode = rawBody.slice('CONFIRM '.length).trim();
+        deferred.finalConfirm = { applicationId: app.id, contactId, code: suppliedCode };
+        kind = 'REVIEW_CONFIRMED';
       } else if (text.startsWith('CONFIRM ')) {
         const suppliedCode = rawBody.slice('CONFIRM '.length).trim().toLowerCase();
         const open = await queryOne<{
@@ -762,6 +732,38 @@ export async function handleInboundMessage(
             kind = 'CLASSIFIED';
           }
         }
+      } else if (app.onboarding_version === 3 && app.status === 'ONBOARDING' && app.onboarding_step && app.onboarding_step !== 'CONSENT_SENSITIVE') {
+        const adminContactId = await resolveAdminContact(client, ctx);
+        const v3 = await handleOnboardingV3Step(client, app, {
+          waHmacKey: ctx.waHmacKey,
+          passportHmacKey: ctx.passportHmacKey ?? ctx.waHmacKey,
+          fieldKey: ctx.fieldKey,
+          keyVersion: ctx.keyVersion,
+          tokenKey: ctx.tokenKey,
+          portalBaseUrl: ctx.portalBaseUrl ?? 'http://localhost:5173',
+          uploadTokenTtlDays: ctx.uploadTokenTtlDays ?? 30,
+          adminContactId,
+          now: ctx.now,
+        }, contactId, rawBody);
+        outboxKind = v3.outboxKind;
+        payload = v3.payload;
+        outboxButtons = v3.buttons;
+        if (v3.targetApplicationId) applicationId = v3.targetApplicationId;
+        kind = 'ONBOARDING_STEP';
+      } else if ((text === 'LINK' || text === 'UPLOAD' || text === 'UPDATE') && app.owner_id !== null) {
+        const token = await rotateUploadToken(client, {
+          applicationId: app.id,
+          contactId,
+          tokenKey: ctx.tokenKey,
+          ttlDays: ctx.uploadTokenTtlDays ?? 30,
+          now: ctx.now,
+        });
+        const link = `${(ctx.portalBaseUrl ?? 'http://localhost:5173').replace(/\/+$/, '')}/u/${token.rawToken}`;
+        outboxKind = 'PORTAL_LINK';
+        payload = t(app.locale,
+          `Here is your personal document upload link:\n${link}`,
+          `এখানে আপনার ব্যক্তিগত নথি আপলোড লিংক:\n${link}`);
+        kind = 'STATUS';
       } else if (app.onboarding_version === 2 && (app.status === 'COLLECTING' || app.status === 'COMPLETE') && isDetailsStep(app.onboarding_step)) {
         payload = await handleDetails(client, app, ctx, contactId, rawBody);
         outboxKind = 'ONBOARDING_DETAILS';
@@ -992,6 +994,7 @@ export async function handleInboundMessage(
         applicationId,
         messageKind: outboxKind,
         payload,
+        ...(outboxButtons ? { buttons: outboxButtons } : {}),
         fieldKey: ctx.fieldKey,
         keyVersion: ctx.keyVersion,
         now: ctx.now,
@@ -1000,6 +1003,17 @@ export async function handleInboundMessage(
     return { accepted: true, contactId, applicationId, kind };
   });
 
+  if (outcome.accepted && deferred.finalConfirm !== null) {
+    const fc = deferred.finalConfirm;
+    await applyFinalConfirmation(pool, {
+      fieldKey: ctx.fieldKey,
+      keyVersion: ctx.keyVersion,
+      tokenKey: ctx.tokenKey,
+      portalBaseUrl: ctx.portalBaseUrl ?? 'http://localhost:5173',
+      ...(ctx.uploadTokenTtlDays !== undefined ? { uploadTokenTtlDays: ctx.uploadTokenTtlDays } : {}),
+      now: ctx.now,
+    }, fc);
+  }
   if (outcome.accepted && deferred.status !== null) {
     const req = deferred.status;
     const summaryText = await buildLocalizedStatusSummary(pool, req.applicationId, req.locale);

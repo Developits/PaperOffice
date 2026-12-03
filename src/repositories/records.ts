@@ -448,20 +448,32 @@ export async function enqueueOutboxMessage(
     readonly recipientRole?: 'STUDENT' | 'ADMIN';
     readonly expectedBatchGeneration?: number | null;
     readonly payload: string;
+    readonly buttons?: readonly { readonly id: string; readonly title: string }[];
+    readonly template?: { readonly name: string; readonly languageCode: string; readonly parameters?: readonly string[] };
     readonly fieldKey: Buffer;
     readonly keyVersion: number;
     readonly now: string;
   },
 ): Promise<boolean> {
+  const cipherMeta = input.buttons || input.template
+    ? encryptField(
+      JSON.stringify({
+        ...(input.buttons ? { buttons: input.buttons } : {}),
+        ...(input.template ? { template: input.template } : {}),
+      }),
+      input.fieldKey,
+      input.keyVersion,
+    )
+    : null;
   const result = await client.query(
     `INSERT INTO outbox
        (id, idempotency_key, contact_id, application_id, message_kind, recipient_role,
-        expected_batch_generation, cipher_minimal_payload, state, created_at, updated_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'QUEUED',$9,$9)
+        expected_batch_generation, cipher_minimal_payload, cipher_meta, state, created_at, updated_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'QUEUED',$10,$10)
      ON CONFLICT (idempotency_key) DO NOTHING`,
     [input.id, input.idempotencyKey, input.contactId, input.applicationId, input.messageKind,
       input.recipientRole ?? 'STUDENT', input.expectedBatchGeneration ?? null,
-      encryptField(input.payload, input.fieldKey, input.keyVersion), input.now],
+      encryptField(input.payload, input.fieldKey, input.keyVersion), cipherMeta, input.now],
   );
   return (result.rowCount ?? 0) > 0;
 }
