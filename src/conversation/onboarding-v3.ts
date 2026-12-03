@@ -498,9 +498,9 @@ export async function handleOnboardingV3Step(
     await client.query(
       `UPDATE applications
        SET status='AWAITING_OWNER_APPROVAL', onboarding_step='READY', onboarding_pending='{}'::jsonb,
-           revision=revision+1, updated_at=$2
+           student_id=$3, revision=revision+1, updated_at=$2
        WHERE id=$1`,
-      [app.id, ctx.now],
+      [app.id, ctx.now, reserved.studentId],
     );
     await client.query(
       `INSERT INTO owner_assignment_requests

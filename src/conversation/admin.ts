@@ -502,7 +502,7 @@ export async function resolvePhoneLinkRequest(
         [req.requesting_contact_id, req.existing_application_id, input.now],
       );
       await client.query(
-        `UPDATE applications SET status='ARCHIVED', updated_at=$2
+        `UPDATE applications SET status='ARCHIVED', updated_at=$3
          WHERE id IN (SELECT application_id FROM contact_applications WHERE contact_id=$1 AND application_id<>$2)
            AND status='AWAITING_PHONE_LINK'`,
         [req.requesting_contact_id, req.existing_application_id, input.now],
